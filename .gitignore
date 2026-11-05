@@ -1,0 +1,34 @@
+*.iml
+.gradle
+/local.properties
+/.idea/
+.DS_Store
+/build
+*/build
+captures
+.externalNativeBuild
+.cxx
+*.apk
+*.aab
+
+# OS files
+Thumbs.db
+desktop.ini
+
+# Keystore files
+*.jks
+*.keystore
+
+# Google Services / Sensitive API keys
+google-services.json
+api_keys.properties
+
+# Competition documents, personal info & Office files
+*.docx
+*.doc
+*.xlsx
+*.xls
+*.pdf
+文档资料/
+*申报表*
+
