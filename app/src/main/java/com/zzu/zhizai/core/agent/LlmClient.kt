@@ -43,10 +43,14 @@ class LlmClient(
     }
 
     fun updateConfig(newBaseUrl: String, newApiKey: String, newModel: String) {
-        if (newBaseUrl.isNotBlank()) baseUrl = newBaseUrl.trimEnd('/')
-        if (newApiKey.isNotBlank()) apiKey = newApiKey
-        if (newModel.isNotBlank()) model = newModel
+        if (newBaseUrl.isNotBlank()) baseUrl = newBaseUrl.trim().trimEnd('/')
+        apiKey = newApiKey.trim()
+        if (newModel.isNotBlank()) model = newModel.trim()
     }
+
+    fun currentBaseUrl(): String = baseUrl
+    fun currentApiKey(): String = apiKey
+    fun currentModel(): String = model
 
     fun isConfigured(): Boolean = apiKey.isNotBlank()
 
@@ -144,31 +148,36 @@ class LlmClient(
         }
     }
 
+    data class ParsedTodoDraft(
+        val title: String,
+        val deadlineText: String,
+        val category: String,
+        val content: String,
+    )
+
     /**
-     * 多模态视觉解析：微信/QQ群聊截图提取待办事项 (Vision-to-Todo)
+     * 多模态视觉解析：微信/QQ群聊截图提取结构化待办事项 (Vision-to-Todo)
      */
-    suspend fun analyzeScreenshotToTodo(
+    suspend fun analyzeScreenshotToTodoStructured(
         imageBase64: String,
-        mimeType: String = "image/jpeg"
-    ): Result<String> = withContext(Dispatchers.IO) {
+        mimeType: String = "image/jpeg",
+    ): Result<ParsedTodoDraft> = withContext(Dispatchers.IO) {
         try {
             if (!isConfigured()) {
-                return@withContext Result.failure(IllegalStateException("尚未配置大模型 API Key"))
+                return@withContext Result.failure(IllegalStateException("尚未配置大模型 API Key，请先在「我的」设置中填入"))
             }
 
             val url = if (baseUrl.endsWith("/chat/completions")) baseUrl else "$baseUrl/chat/completions"
 
             val prompt = """
                 你是一个专门服务高校学生的智能秘书。请分析这张来自微信/QQ群聊、班级通知或教务公告的截图。
-                请从图片文字中提取所有需要执行的作业、打卡、报名、缴费或考试任务。
-                
-                对于每个任务，提取以下字段：
-                1. 任务名称 (title)
-                2. 截止时间 (deadlineText, 如'周五23:59'或具体年月日时间)
-                3. 分类 (category: 课程作业/考试复习/缴费充值/竞赛活动/日常)
-                4. 核心要求简述 (content)
-                
-                请用易读的列表形式总结输出，并建议用户是否一键存入待办清单。
+                请提取截图里最核心、最紧急的一条行动待办，并严格仅返回一个 JSON 对象（不要额外解释）：
+                {
+                  "title": "简短明确的任务标题（不超过24字）",
+                  "deadlineText": "截止时间描述，例如 周五 23:59 或 11月15日 18:00，无明确时间填 近期",
+                  "category": "只能从 课程作业 / 考试复习 / 缴费充值 / 竞赛活动 / 日常 中选一个",
+                  "content": "核心要求、提交方式、地点或注意事项简述"
+                }
             """.trimIndent()
 
             val bodyJson = buildJsonObject {
@@ -202,7 +211,7 @@ class LlmClient(
             client.newCall(request).execute().use { response ->
                 val responseStr = response.body?.string() ?: ""
                 if (!response.isSuccessful) {
-                    return@withContext Result.failure(Exception("截图视觉解析失败 (${response.code}): $responseStr"))
+                    return@withContext Result.failure(Exception("截图视觉解析失败 (${response.code}): ${responseStr.take(200)}"))
                 }
 
                 val root = json.parseToJsonElement(responseStr).jsonObject
@@ -210,10 +219,110 @@ class LlmClient(
                     ?.get("message")?.jsonObject
                     ?.get("content")?.jsonPrimitive?.content ?: ""
 
-                Result.success(content)
+                val draft = parseTodoDraftFromResponse(content)
+                    ?: return@withContext Result.failure(Exception("模型未返回可识别的待办 JSON：$content"))
+
+                Result.success(draft)
             }
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    /**
+     * 多模态视觉解析：可读文本摘要格式
+     */
+    suspend fun analyzeScreenshotToTodo(
+        imageBase64: String,
+        mimeType: String = "image/jpeg",
+    ): Result<String> {
+        val res = analyzeScreenshotToTodoStructured(imageBase64, mimeType)
+        return res.map { d ->
+            "📌 任务：${d.title}\n⏰ 截止：${d.deadlineText}\n🏷️ 分类：${d.category}\n📝 说明：${d.content}"
+        }
+    }
+
+    /**
+     * 基于官网公告正文生成一句话干货 AI 摘要
+     */
+    suspend fun summarizeCampusNews(
+        title: String,
+        department: String,
+        bodyText: String,
+    ): Result<String> {
+        if (!isConfigured()) {
+            return Result.failure(IllegalStateException("尚未配置大模型 API Key"))
+        }
+        val prompt = """
+            请帮郑州大学在校生提炼下面这篇官方通知的核心干货，用 1~2 句话输出，重点包含：谁能参加/申请、关键截止日期、提交方式或核心要点（不超过 75 字，不要客套前缀）。
+
+            标题：$title
+            来源：$department
+            正文：
+            ${bodyText.take(1800)}
+        """.trimIndent()
+        return chatCompletion(listOf(AgentMessage(role = "user", content = prompt)))
+            .map { it.content.trim() }
+    }
+
+    /**
+     * 从官网公告正文提取结构化待办草稿（新闻转待办）
+     */
+    suspend fun analyzeNewsTextToTodoStructured(
+        title: String,
+        url: String,
+        bodyText: String,
+    ): Result<ParsedTodoDraft> {
+        if (!isConfigured()) {
+            return Result.failure(IllegalStateException("尚未配置大模型 API Key"))
+        }
+        val prompt = """
+            你是一个服务郑州大学学生的智能助手。请阅读以下官网通知，抽取一条可执行的个人待办，严格仅输出 JSON 对象（不要额外解释）：
+            {
+              "title": "简短行动标题（不超过24字）",
+              "deadlineText": "报名/提交截止时间，无明确截止填 请看通知原文",
+              "category": "只能从 课程作业 / 考试复习 / 缴费充值 / 竞赛活动 / 日常 中选一个",
+              "content": "申报条件、交材料方式/地点及重点提示"
+            }
+
+            标题：$title
+            原文：$url
+            正文：
+            ${bodyText.take(2000)}
+        """.trimIndent()
+
+        val result = chatCompletion(listOf(AgentMessage(role = "user", content = prompt)))
+        return result.fold(
+            onSuccess = { msg ->
+                val draft = parseTodoDraftFromResponse(msg.content)
+                    ?: return Result.failure(Exception("模型返回待办 JSON 无法解析：${msg.content.take(120)}"))
+                Result.success(draft)
+            },
+            onFailure = { Result.failure(it) },
+        )
+    }
+
+    companion object {
+        private val lenientJson = Json { ignoreUnknownKeys = true; isLenient = true }
+
+        fun parseTodoDraftFromResponse(raw: String): ParsedTodoDraft? {
+            val cleaned = raw.trim()
+                .removePrefix("```json")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+            val candidate = Regex("\\{[\\s\\S]*\\}").find(cleaned)?.value ?: cleaned
+            return try {
+                val obj = lenientJson.parseToJsonElement(candidate).jsonObject
+                val title = obj["title"]?.jsonPrimitive?.content?.trim().orEmpty()
+                if (title.isEmpty()) return null
+                val deadline = obj["deadlineText"]?.jsonPrimitive?.content?.trim().orEmpty().ifEmpty { "近期" }
+                val category = obj["category"]?.jsonPrimitive?.content?.trim().orEmpty().ifEmpty { "日常" }
+                val content = obj["content"]?.jsonPrimitive?.content?.trim().orEmpty()
+                ParsedTodoDraft(title = title, deadlineText = deadline, category = category, content = content)
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 }

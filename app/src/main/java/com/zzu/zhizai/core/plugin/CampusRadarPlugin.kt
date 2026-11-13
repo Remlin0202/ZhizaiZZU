@@ -4,74 +4,87 @@ import com.zzu.zhizai.data.model.CampusNews
 import com.zzu.zhizai.data.model.UserProfile
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
 /**
  * 校园资讯画像雷达插件 (CampusRadarPlugin)
- * 核心创新点之一：依据学生的学院/专业/年级/意向标签，自动检索并推荐最新竞赛、学术活动与保研通知
+ * 支持首次或手动触发实时抓取学生工作网 + 郑大官网通知，并基于专业画像排序推荐。
  */
 class CampusRadarPlugin(
     private val newsProvider: suspend (tag: String?) -> List<CampusNews>,
-    private val userProfileProvider: () -> UserProfile
+    private val newsSyncTrigger: suspend (force: Boolean) -> Unit,
+    private val userProfileProvider: () -> UserProfile,
 ) : CampusPlugin {
 
     override val id: String = "campus_radar"
     override val name: String = "官网资讯画像雷达"
-    override val description: String = "根据学生个性化专业画像和兴趣标签，智能检索郑州大学官网、教务处、学工部发布的学科竞赛、学术讲座与政策通知，并计算匹配度排序推荐。"
+    override val description: String =
+        "实时抓取并检索郑州大学官网与学生工作网最新竞赛、学术讲座、奖助学金、保研政策和校内日常通知，并依据学生专业画像评分推荐。"
 
     override val parameterSchema: JsonObject = buildJsonObject {
         put("type", "object")
         putJsonObject("properties") {
             putJsonObject("category") {
                 put("type", "string")
-                put("description", "筛选类别，可选：'竞赛', '讲座', '保研', '奖助', '全部'")
+                put("description", "筛选类别，可选：'竞赛', '讲座', '保研', '奖助', '日常', '全部'")
             }
             putJsonObject("minScore") {
                 put("type", "integer")
-                put("description", "最低匹配度阈值（0-100），默认 70")
+                put("description", "最低匹配度阈值（0-100），默认 65")
+            }
+            putJsonObject("refresh") {
+                put("type", "boolean")
+                put("description", "是否立即联网拉取官网最新公告，默认 false（未同步过时会自动拉取）")
             }
         }
     }
 
     override suspend fun execute(arguments: Map<String, JsonElement>): PluginResult {
         val category = arguments["category"]?.jsonPrimitive?.content
-        val minScore = arguments["minScore"]?.jsonPrimitive?.content?.toIntOrNull() ?: 70
+        val minScore = arguments["minScore"]?.jsonPrimitive?.intOrNull ?: 65
+        val refresh = arguments["refresh"]?.jsonPrimitive?.booleanOrNull ?: false
+
+        runCatching { newsSyncTrigger(refresh) }
 
         val profile = userProfileProvider()
         val allNews = newsProvider(if (category == "全部") null else category)
 
-        // 依据学生画像标签过滤并按匹配度降序排序
         val matched = allNews
             .filter { it.matchScore >= minScore }
-            .sortedByDescending { it.matchScore }
+            .sortedWith(compareByDescending<CampusNews> { it.publishDate }.thenByDescending { it.matchScore })
 
-        if (matched.isEmpty()) {
+        val displayList = matched.ifEmpty { allNews }.take(6)
+
+        if (displayList.isEmpty()) {
             return PluginResult(
                 success = true,
-                textResult = "近期官网未发现匹配度高于 $minScore 分的新通知。已将最新公告保持后台静默雷达监听。",
-                uiPayload = emptyList<CampusNews>()
+                textResult = "官网与学生工作网暂未拉取到公告数据，请稍后刷新。",
+                uiPayload = emptyList<CampusNews>(),
             )
         }
 
         val sb = StringBuilder()
-        sb.append("🎯 依据你的专业画像（${profile.college} ${profile.major} | 关注：${profile.interestTags.joinToString("/")}），为你精准筛选出 ${matched.size} 条高价值通知：\n\n")
+        sb.append("🎯 依据你的画像（${profile.college} ${profile.major} | 关注：${profile.interestTags.joinToString("/")}），从学校官网与学生工作网筛选出 ${displayList.size} 条最新通知：\n\n")
 
-        matched.take(5).forEachIndexed { index, news ->
+        displayList.forEachIndexed { index, news ->
             sb.append("${index + 1}. 【${news.tag} | 匹配度 ${news.matchScore}%】${news.title}\n")
             sb.append("   • 发布单位：${news.sourceDepartment} (${news.publishDate})\n")
-            if (news.aiSummary.isNotBlank()) {
-                sb.append("   • 要点速览：${news.aiSummary}\n")
+            val summary = news.aiSummary.ifBlank { news.contentSnippet.take(100) }
+            if (summary.isNotBlank()) {
+                sb.append("   • 要点：${summary}\n")
             }
-            sb.append("   • 链接：${news.url}\n\n")
+            sb.append("   • 原文：${news.url}\n\n")
         }
 
         return PluginResult(
             success = true,
             textResult = sb.toString().trimEnd(),
-            uiPayload = matched
+            uiPayload = displayList,
         )
     }
 

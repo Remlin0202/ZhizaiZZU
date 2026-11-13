@@ -16,8 +16,8 @@ android {
         applicationId = "com.zzu.zhizai"
         minSdk = 31
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -73,9 +73,10 @@ dependencies {
     // Material You 配色生成
     implementation(libs.material.color.utilities)
 
-    // 网络与序列化 (OkHttp + kotlinx.serialization)
+    // 网络与序列化 (OkHttp + Jsoup + kotlinx.serialization)
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
+    implementation(libs.jsoup)
     implementation(libs.kotlinx.serialization.json)
 
     // 本地数据库与安全存储 (Room + DataStore + Keystore EncryptedSharedPreferences)

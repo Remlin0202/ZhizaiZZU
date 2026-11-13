@@ -1,117 +1,240 @@
 package com.zzu.zhizai.core
 
-import android.app.AlarmManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.provider.AlarmClock
 import android.widget.Toast
 import com.zzu.zhizai.core.agent.AgentEngine
 import com.zzu.zhizai.core.agent.LlmClient
+import com.zzu.zhizai.core.net.HttpClients
 import com.zzu.zhizai.core.plugin.AlarmPlugin
 import com.zzu.zhizai.core.plugin.CampusRadarPlugin
 import com.zzu.zhizai.core.plugin.DormElectricityPlugin
+import com.zzu.zhizai.core.plugin.EmptyRoomPlugin
 import com.zzu.zhizai.core.plugin.PluginRegistry
 import com.zzu.zhizai.core.plugin.SchedulePlugin
 import com.zzu.zhizai.core.plugin.TodoPlugin
+import com.zzu.zhizai.data.auth.AuthRepository
+import com.zzu.zhizai.data.auth.CasClient
+import com.zzu.zhizai.data.auth.TokenStore
 import com.zzu.zhizai.data.db.AppDatabase
 import com.zzu.zhizai.data.eas.CourseRepository
+import com.zzu.zhizai.data.eas.EasClient
+import com.zzu.zhizai.data.ecard.EcardClient
 import com.zzu.zhizai.data.ecard.ElectricityRepository
 import com.zzu.zhizai.data.model.TodoItem
 import com.zzu.zhizai.data.model.UserProfile
+import com.zzu.zhizai.data.news.CampusNewsScraper
 import com.zzu.zhizai.data.news.NewsRepository
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import com.zzu.zhizai.data.prefs.AppPrefsStore
+import com.zzu.zhizai.data.room.RoomCatalog
+import com.zzu.zhizai.widget.UnifiedTimelineWidget
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.json.Json
+import java.util.concurrent.TimeUnit
 
 /**
- * 全局依赖容器 (轻量级显式依赖注入，极致启动速度)
+ * 全局依赖容器 (轻量级显式依赖注入)
  */
 class AppGraph(private val context: Context) {
 
-    // 本地持久化数据库
+    val json: Json by lazy {
+        Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+            encodeDefaults = true
+        }
+    }
+
+    // 持久化与加密存储
+    val tokenStore: TokenStore by lazy { TokenStore(context) }
+    val prefsStore: AppPrefsStore by lazy { AppPrefsStore(context) }
+
+    // 本地 Room 数据库
     val database: AppDatabase by lazy { AppDatabase.getInstance(context) }
     val todoDao by lazy { database.todoDao() }
     val newsDao by lazy { database.campusNewsDao() }
+    val courseSessionDao by lazy { database.courseSessionDao() }
+    val periodDao by lazy { database.periodDao() }
+    val energyReadingDao by lazy { database.energyReadingDao() }
+    val cardTransactionDao by lazy { database.cardTransactionDao() }
 
-    // 数据仓储层
-    val courseRepo by lazy { CourseRepository() }
-    val electricityRepo by lazy { ElectricityRepository() }
-    val newsRepo by lazy { NewsRepository(newsDao) }
+    // 网络客户端与离线目录
+    val casClient: CasClient by lazy { CasClient(HttpClients.cas, json, tokenStore.deviceId) }
+    val easClient: EasClient by lazy { EasClient(HttpClients.eas, json) }
+    val ecardClient: EcardClient by lazy { EcardClient(HttpClients.ecard, json) }
+    val campusNewsScraper: CampusNewsScraper by lazy { CampusNewsScraper(HttpClients.web) }
+    val roomCatalog: RoomCatalog by lazy { RoomCatalog(context) }
 
-    // 用户个性化画像（支持动态修改）
-    private val _userProfile = MutableStateFlow(
-        UserProfile(
-            studentId = "20240101001",
-            name = "郑小智",
-            college = "计算机与人工智能学院",
-            major = "软件工程",
-            grade = "2024级",
-            campus = "主校区",
-            dormBuilding = "松园 5 号楼",
-            dormRoom = "302 室",
-            interestTags = listOf("AI智能体", "学科竞赛", "保研政策", "大创项目")
+    // 认证与数据仓储层
+    val authRepo: AuthRepository by lazy { AuthRepository(tokenStore, casClient, ecardClient) }
+
+    val courseRepo: CourseRepository by lazy {
+        CourseRepository(
+            authRepo = authRepo,
+            easClient = easClient,
+            sessionDao = courseSessionDao,
+            periodDao = periodDao,
+            prefsStore = prefsStore,
         )
-    )
-    val userProfile = _userProfile.asStateFlow()
+    }
+
+    val electricityRepo: ElectricityRepository by lazy {
+        ElectricityRepository(
+            authRepo = authRepo,
+            ecardClient = ecardClient,
+            roomCatalog = roomCatalog,
+            readingDao = energyReadingDao,
+            txDao = cardTransactionDao,
+            prefsStore = prefsStore,
+        )
+    }
+
+    val newsRepo by lazy {
+        NewsRepository(
+            newsDao = newsDao,
+            scraper = campusNewsScraper,
+            llmClient = llmClient,
+            userProfileProvider = { userProfile.value },
+            prefsStore = prefsStore,
+        )
+    }
+
+    // 用户个性化画像（持久化在 AppPrefsStore）
+    val userProfile: StateFlow<UserProfile> get() = prefsStore.profileFlow
 
     fun updateProfile(newProfile: UserProfile) {
-        _userProfile.value = newProfile
+        prefsStore.saveUserProfile(newProfile)
     }
 
-    // 大模型直连客户端（默认预设 DeepSeek 配置，用户可随时在设置中替换为自己的 API Key）
-    val llmClient by lazy {
+    // 大模型直连客户端（从持久化恢复配置）
+    val llmClient: LlmClient by lazy {
         LlmClient(
-            baseUrl = "https://api.deepseek.com/v1",
-            apiKey = "", // 留给用户在 App 设置界面填入，保证绝对隐私
-            model = "deepseek-chat"
+            baseUrl = prefsStore.llmBaseUrl,
+            apiKey = tokenStore.llmApiKey,
+            model = prefsStore.llmModel,
         )
     }
 
-    // 插件注册中心 (基于 ohmypi 规范)
-    val pluginRegistry by lazy {
+    fun updateLlmConfig(baseUrl: String, apiKey: String, model: String) {
+        prefsStore.llmBaseUrl = baseUrl
+        prefsStore.llmModel = model
+        tokenStore.llmApiKey = apiKey
+        llmClient.updateConfig(prefsStore.llmBaseUrl, apiKey, prefsStore.llmModel)
+    }
+
+    /**
+     * 登录后一键同步教务课表 + 一卡通电费与校园卡余额
+     */
+    suspend fun syncCampusAll(): String {
+        val parts = mutableListOf<String>()
+        val eleResult = runCatching { electricityRepo.syncAll() }
+        eleResult.onSuccess { ele ->
+            parts += "电费已同步（照明 ${ele.lightingMeter.remainingKwh} 度）"
+        }.onFailure { err ->
+            parts += "电费同步异常：${err.localizedMessage ?: "未知错误"}"
+        }
+
+        val courseResult = runCatching { courseRepo.syncFromEas() }
+        courseResult.onSuccess { res ->
+            parts += "课表已同步（${res.semesterName} · ${res.sessionCount} 条排课）"
+        }.onFailure { err ->
+            parts += "课表同步异常：${err.localizedMessage ?: "未知错误"}"
+        }
+
+        notifyWidgetsUpdated()
+        return parts.joinToString("\n")
+    }
+
+    suspend fun logoutCampus() {
+        authRepo.logout()
+        notifyWidgetsUpdated()
+    }
+
+    fun notifyWidgetsUpdated() {
+        UnifiedTimelineWidget.requestUpdate(context)
+    }
+
+    // 插件注册中心
+    val pluginRegistry: PluginRegistry by lazy {
         PluginRegistry().apply {
             registerAll(
                 SchedulePlugin(
-                    courseProvider = { week, day -> courseRepo.getCoursesForDay(week, day) }
+                    currentWeekProvider = { courseRepo.currentTeachingWeek() },
+                    courseProvider = { week, day -> courseRepo.getCoursesForDay(week, day) },
+                ),
+                EmptyRoomPlugin(
+                    courseRepo = courseRepo,
                 ),
                 AlarmPlugin(
+                    currentWeekProvider = { date -> courseRepo.currentTeachingWeek(date) },
                     courseProvider = { week, day -> courseRepo.getCoursesForDay(week, day) },
+                    sectionTimeProvider = { section -> courseRepo.getSectionTime(section) },
                     userProfileProvider = { userProfile.value },
                     systemAlarmSetter = { hour, minute, message ->
                         setSystemAlarm(hour, minute, message)
-                    }
+                    },
+                    alarmRecorder = { summary, triggerAt ->
+                        prefsStore.alarmSummaryText = summary
+                        prefsStore.alarmTriggerAtMillis = triggerAt
+                    },
                 ),
                 TodoPlugin(
                     todoDaoProvider = object : TodoPlugin.TodoOperations {
-                        override suspend fun insertTodo(item: TodoItem): Long = todoDao.insertTodo(item)
+                        override suspend fun insertTodo(item: TodoItem): Long {
+                            val id = todoDao.insertTodo(item)
+                            notifyWidgetsUpdated()
+                            return id
+                        }
+
                         override suspend fun getActiveTodos(): List<TodoItem> = todoDao.getActiveTodos()
-                        override suspend fun markComplete(todoId: Long) = todoDao.markCompleted(todoId)
-                    }
+
+                        override suspend fun markComplete(todoId: Long) {
+                            todoDao.markCompleted(todoId)
+                            notifyWidgetsUpdated()
+                        }
+                    },
                 ),
                 DormElectricityPlugin(
-                    electricityProvider = { electricityRepo.getDormElectricity() }
+                    electricityProvider = {
+                        val isStale = (System.currentTimeMillis() - prefsStore.lastElectricitySyncAt) >
+                            TimeUnit.MINUTES.toMillis(15)
+                        if (authRepo.isLoggedIn() && isStale && !prefsStore.lightRoomId.isNullOrBlank()) {
+                            runCatching { electricityRepo.syncAll() }.getOrElse { electricityRepo.getDormElectricity() }
+                        } else {
+                            electricityRepo.getDormElectricity()
+                        }
+                    },
                 ),
                 CampusRadarPlugin(
                     newsProvider = { tag -> newsRepo.getNews(tag) },
-                    userProfileProvider = { userProfile.value }
-                )
+                    newsSyncTrigger = { force ->
+                        val age = System.currentTimeMillis() - prefsStore.lastNewsSyncAt
+                        if (force || prefsStore.lastNewsSyncAt == 0L || age > TimeUnit.HOURS.toMillis(4)) {
+                            newsRepo.syncLatestNews()
+                        }
+                    },
+                    userProfileProvider = { userProfile.value },
+                ),
             )
         }
     }
 
     // 端侧智能体核心大脑
-    val agentEngine by lazy {
+    val agentEngine: AgentEngine by lazy {
         AgentEngine(
             llmClient = llmClient,
             pluginRegistry = pluginRegistry,
-            userProfileProvider = { userProfile.value }
+            userProfileProvider = { userProfile.value },
+            currentWeekProvider = { courseRepo.currentTeachingWeek() },
+            isLoggedInProvider = { authRepo.isLoggedIn() },
         )
     }
 
     /**
-     * 调用 Android 官方原生系统时钟接口设置闹钟
+     * 调用 Android 原生系统时钟设置闹钟
      */
-    private fun setSystemAlarm(hour: Int, minute: Int, message: String): Boolean {
+    fun setSystemAlarm(hour: Int, minute: Int, message: String): Boolean {
         return try {
             val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
                 putExtra(AlarmClock.EXTRA_HOUR, hour)

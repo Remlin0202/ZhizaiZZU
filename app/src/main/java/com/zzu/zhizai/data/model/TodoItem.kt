@@ -8,7 +8,8 @@ import kotlinx.serialization.Serializable
 enum class TodoSource {
     MANUAL,      // 用户手动添加
     SCREENSHOT,  // 微信/QQ群聊截图多模态解析
-    AGENT        // Agent 智能规划生成
+    AGENT,       // Agent 智能规划生成
+    NEWS_RADAR   // 校园官网资讯雷达转待办
 }
 
 @Entity(tableName = "todos")

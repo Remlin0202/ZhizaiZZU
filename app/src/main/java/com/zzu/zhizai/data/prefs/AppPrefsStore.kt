@@ -1,0 +1,192 @@
+package com.zzu.zhizai.data.prefs
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.zzu.zhizai.data.model.UserProfile
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * 非敏感应用设置与校园元数据持久化（SharedPreferences: zhizai_prefs）。
+ */
+class AppPrefsStore(context: Context) {
+
+    data class SemesterMeta(
+        val id: Int,
+        val name: String,
+        val startDateIso: String?,
+        val weekStartOnSunday: Boolean,
+        val weekIndices: List<Int>,
+    )
+
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+
+    private val _profileFlow = MutableStateFlow(loadUserProfile())
+    val profileFlow: StateFlow<UserProfile> = _profileFlow.asStateFlow()
+
+    var llmBaseUrl: String
+        get() = prefs.getString(KEY_LLM_BASE_URL, DEFAULT_LLM_BASE_URL) ?: DEFAULT_LLM_BASE_URL
+        set(value) = prefs.edit().putString(KEY_LLM_BASE_URL, value.trim().ifEmpty { DEFAULT_LLM_BASE_URL }).apply()
+
+    var llmModel: String
+        get() = prefs.getString(KEY_LLM_MODEL, DEFAULT_LLM_MODEL) ?: DEFAULT_LLM_MODEL
+        set(value) = prefs.edit().putString(KEY_LLM_MODEL, value.trim().ifEmpty { DEFAULT_LLM_MODEL }).apply()
+
+    var lightRoomId: String?
+        get() = prefs.getString(KEY_LIGHT_ROOM_ID, null)?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit().putString(KEY_LIGHT_ROOM_ID, value).apply()
+
+    var lightRoomLabel: String?
+        get() = prefs.getString(KEY_LIGHT_ROOM_LABEL, null)?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit().putString(KEY_LIGHT_ROOM_LABEL, value).apply()
+
+    var acRoomId: String?
+        get() = prefs.getString(KEY_AC_ROOM_ID, null)?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit().putString(KEY_AC_ROOM_ID, value).apply()
+
+    var acRoomLabel: String?
+        get() = prefs.getString(KEY_AC_ROOM_LABEL, null)?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit().putString(KEY_AC_ROOM_LABEL, value).apply()
+
+    var cardBalanceYuan: Double?
+        get() = if (prefs.contains(KEY_CARD_BALANCE)) {
+            java.lang.Double.longBitsToDouble(prefs.getLong(KEY_CARD_BALANCE, 0L))
+        } else {
+            null
+        }
+        set(value) {
+            val edit = prefs.edit()
+            if (value == null) edit.remove(KEY_CARD_BALANCE)
+            else edit.putLong(KEY_CARD_BALANCE, java.lang.Double.doubleToRawLongBits(value))
+            edit.apply()
+        }
+
+    var cardBalanceAt: Long
+        get() = prefs.getLong(KEY_CARD_BALANCE_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_CARD_BALANCE_AT, value).apply()
+
+    var lastScheduleSyncAt: Long
+        get() = prefs.getLong(KEY_LAST_SCHEDULE_SYNC, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_SCHEDULE_SYNC, value).apply()
+
+    var lastElectricitySyncAt: Long
+        get() = prefs.getLong(KEY_LAST_ELECTRICITY_SYNC, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_ELECTRICITY_SYNC, value).apply()
+
+    var lastNewsSyncAt: Long
+        get() = prefs.getLong(KEY_LAST_NEWS_SYNC, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_NEWS_SYNC, value).apply()
+
+    var alarmSummaryText: String?
+        get() = prefs.getString(KEY_ALARM_SUMMARY, null)?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit().putString(KEY_ALARM_SUMMARY, value).apply()
+
+    var alarmTriggerAtMillis: Long
+        get() = prefs.getLong(KEY_ALARM_TRIGGER_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_ALARM_TRIGGER_AT, value).apply()
+
+    fun saveSemesterMeta(meta: SemesterMeta) {
+        prefs.edit()
+            .putInt(KEY_SEMESTER_ID, meta.id)
+            .putString(KEY_SEMESTER_NAME, meta.name)
+            .putString(KEY_SEMESTER_START, meta.startDateIso)
+            .putBoolean(KEY_SEMESTER_SUNDAY, meta.weekStartOnSunday)
+            .putString(KEY_SEMESTER_WEEKS, meta.weekIndices.joinToString(","))
+            .apply()
+    }
+
+    fun loadSemesterMeta(): SemesterMeta? {
+        if (!prefs.contains(KEY_SEMESTER_ID)) return null
+        val id = prefs.getInt(KEY_SEMESTER_ID, 0)
+        if (id == 0) return null
+        val name = prefs.getString(KEY_SEMESTER_NAME, "") ?: ""
+        val start = prefs.getString(KEY_SEMESTER_START, null)
+        val sunday = prefs.getBoolean(KEY_SEMESTER_SUNDAY, false)
+        val weeks = prefs.getString(KEY_SEMESTER_WEEKS, "")
+            .orEmpty()
+            .split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+        return SemesterMeta(
+            id = id,
+            name = name,
+            startDateIso = start,
+            weekStartOnSunday = sunday,
+            weekIndices = weeks,
+        )
+    }
+
+    fun saveUserProfile(profile: UserProfile) {
+        prefs.edit()
+            .putString(KEY_PROFILE_STUDENT_ID, profile.studentId)
+            .putString(KEY_PROFILE_NAME, profile.name)
+            .putString(KEY_PROFILE_CAMPUS, profile.campus)
+            .putString(KEY_PROFILE_MAJOR, profile.major)
+            .putString(KEY_PROFILE_GRADE, profile.grade)
+            .putString(KEY_PROFILE_TAGS, profile.interestTags.joinToString("\n"))
+            .putInt(KEY_PROFILE_PREP, profile.morningPrepMinutes)
+            .putInt(KEY_PROFILE_COMMUTE, profile.commuteMinutes)
+            .putString(KEY_PROFILE_BUILDING, profile.dormBuilding)
+            .putString(KEY_PROFILE_ROOM, profile.dormRoom)
+            .apply()
+        _profileFlow.value = profile
+    }
+
+    fun loadUserProfile(): UserProfile {
+        val default = UserProfile()
+        val tagsRaw = prefs.getString(KEY_PROFILE_TAGS, null)
+        val tags = if (tagsRaw == null) default.interestTags
+        else tagsRaw.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+        return UserProfile(
+            studentId = prefs.getString(KEY_PROFILE_STUDENT_ID, default.studentId) ?: default.studentId,
+            name = prefs.getString(KEY_PROFILE_NAME, default.name) ?: default.name,
+            campus = prefs.getString(KEY_PROFILE_CAMPUS, default.campus) ?: default.campus,
+            major = prefs.getString(KEY_PROFILE_MAJOR, default.major) ?: default.major,
+            grade = prefs.getString(KEY_PROFILE_GRADE, default.grade) ?: default.grade,
+            interestTags = tags,
+            morningPrepMinutes = prefs.getInt(KEY_PROFILE_PREP, default.morningPrepMinutes),
+            commuteMinutes = prefs.getInt(KEY_PROFILE_COMMUTE, default.commuteMinutes),
+            dormBuilding = prefs.getString(KEY_PROFILE_BUILDING, default.dormBuilding) ?: default.dormBuilding,
+            dormRoom = prefs.getString(KEY_PROFILE_ROOM, default.dormRoom) ?: default.dormRoom,
+        )
+    }
+
+    companion object {
+        private const val FILE_NAME = "zhizai_prefs"
+
+        const val DEFAULT_LLM_BASE_URL = "https://api.deepseek.com/v1"
+        const val DEFAULT_LLM_MODEL = "deepseek-chat"
+
+        private const val KEY_LLM_BASE_URL = "llm_base_url"
+        private const val KEY_LLM_MODEL = "llm_model"
+        private const val KEY_LIGHT_ROOM_ID = "light_room_id"
+        private const val KEY_LIGHT_ROOM_LABEL = "light_room_label"
+        private const val KEY_AC_ROOM_ID = "ac_room_id"
+        private const val KEY_AC_ROOM_LABEL = "ac_room_label"
+        private const val KEY_CARD_BALANCE = "card_balance_yuan"
+        private const val KEY_CARD_BALANCE_AT = "card_balance_at"
+        private const val KEY_LAST_SCHEDULE_SYNC = "last_schedule_sync"
+        private const val KEY_LAST_ELECTRICITY_SYNC = "last_electricity_sync"
+        private const val KEY_LAST_NEWS_SYNC = "last_news_sync"
+        private const val KEY_ALARM_SUMMARY = "alarm_summary"
+        private const val KEY_ALARM_TRIGGER_AT = "alarm_trigger_at"
+
+        private const val KEY_SEMESTER_ID = "semester_id"
+        private const val KEY_SEMESTER_NAME = "semester_name"
+        private const val KEY_SEMESTER_START = "semester_start_iso"
+        private const val KEY_SEMESTER_SUNDAY = "semester_week_sunday"
+        private const val KEY_SEMESTER_WEEKS = "semester_weeks"
+
+        private const val KEY_PROFILE_STUDENT_ID = "profile_student_id"
+        private const val KEY_PROFILE_NAME = "profile_name"
+        private const val KEY_PROFILE_CAMPUS = "profile_campus"
+        private const val KEY_PROFILE_MAJOR = "profile_major"
+        private const val KEY_PROFILE_GRADE = "profile_grade"
+        private const val KEY_PROFILE_TAGS = "profile_tags"
+        private const val KEY_PROFILE_PREP = "profile_prep"
+        private const val KEY_PROFILE_COMMUTE = "profile_commute"
+        private const val KEY_PROFILE_BUILDING = "profile_building"
+        private const val KEY_PROFILE_ROOM = "profile_room"
+    }
+}

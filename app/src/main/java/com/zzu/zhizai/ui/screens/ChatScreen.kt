@@ -21,10 +21,13 @@ import androidx.compose.ui.unit.sp
 import com.zzu.zhizai.core.AppGraph
 import com.zzu.zhizai.core.agent.AgentEvent
 import com.zzu.zhizai.core.agent.AgentMessage
+import com.zzu.zhizai.data.model.CampusNews
 import com.zzu.zhizai.data.model.Course
 import com.zzu.zhizai.data.model.DormElectricity
+import com.zzu.zhizai.data.model.EmptyClassroomResult
 import com.zzu.zhizai.data.model.TodoItem
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,9 +84,10 @@ fun ChatScreen(appGraph: AppGraph, initialPrompt: String? = null) {
 
     val quickChips = listOf(
         "明天有哪些课？帮我定闹钟",
+        "主校区今天有哪些空教室？",
         "宿舍电费还剩多少？",
         "有什么适合我的比赛？",
-        "添加待办：周五提交作业"
+        "添加待办：周五提交作业",
     )
 
     fun send(text: String) {
@@ -218,38 +222,118 @@ fun ChatScreen(appGraph: AppGraph, initialPrompt: String? = null) {
                 }
             }
 
-            // Generative UI 载荷渲染 (如课表卡片、电量卡片)
+            // Generative UI 载荷渲染 (课表、电费、空教室、动态闹钟卡片)
             latestUiPayload?.let { payload ->
                 item {
                     when (payload) {
                         is List<*> -> {
-                            if (payload.firstOrNull() is Course) {
+                            val courses = payload.filterIsInstance<Course>()
+                            val newsItems = payload.filterIsInstance<CampusNews>()
+                            if (courses.isNotEmpty()) {
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(12.dp),
                                 ) {
                                     Column(modifier = Modifier.padding(12.dp)) {
                                         Text("📅 智能排课卡片", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                         Spacer(Modifier.height(6.dp))
-                                        (payload as List<Course>).forEach { c ->
-                                            Text("• ${c.formatSectionTime()} | ${c.name} (${c.location})", fontSize = 13.sp)
+                                        courses.forEach { c ->
+                                            Text("• ${c.getSectionText()} | ${c.name} (${c.location})", fontSize = 13.sp)
+                                        }
+                                    }
+                                }
+                            } else if (newsItems.isNotEmpty()) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                                    shape = RoundedCornerShape(12.dp),
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text("📡 校园官网雷达匹配通知", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        Spacer(Modifier.height(6.dp))
+                                        newsItems.take(5).forEach { n ->
+                                            Text("• [${n.tag} · ${n.matchScore}%] ${n.title} (${n.publishDate})", fontSize = 13.sp)
                                         }
                                     }
                                 }
                             }
                         }
+
                         is DormElectricity -> {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(12.dp),
                             ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
-                                    Text("⚡ 宿舍实时电表卡片", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text(
+                                        "⚡ 宿舍实时电表 (${payload.buildingName} ${payload.roomName})",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                    )
                                     Spacer(Modifier.height(6.dp))
-                                    Text("照明余额：${payload.lightingMeter.balanceYuan} 元 (可用约 ${payload.lightingMeter.estimatedDays} 天)", fontSize = 13.sp)
-                                    Text("空调余额：${payload.airConditioningMeter.balanceYuan} 元 (可用约 ${payload.airConditioningMeter.estimatedDays} 天)", fontSize = 13.sp)
+                                    val lightDays = if (payload.lightingMeter.estimatedDays >= 0) {
+                                        "可用约 ${payload.lightingMeter.estimatedDays} 天"
+                                    } else "采样积累中"
+                                    Text(
+                                        "${payload.lightingMeter.meterType}：${String.format(Locale.US, "%.2f", payload.lightingMeter.remainingKwh)} 度 ($lightDays)",
+                                        fontSize = 13.sp,
+                                    )
+                                    if (!payload.isSingleMeter) {
+                                        val acDays = if (payload.airConditioningMeter.estimatedDays >= 0) {
+                                            "可用约 ${payload.airConditioningMeter.estimatedDays} 天"
+                                        } else "采样积累中"
+                                        Text(
+                                            "空调：${String.format(Locale.US, "%.2f", payload.airConditioningMeter.remainingKwh)} 度 ($acDays)",
+                                            fontSize = 13.sp,
+                                        )
+                                    }
+                                    payload.cardBalanceYuan?.let { bal ->
+                                        Text("校园卡余额：¥${String.format(Locale.US, "%.2f", bal)}", fontSize = 13.sp)
+                                    }
+                                }
+                            }
+                        }
+
+                        is EmptyClassroomResult -> {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        "🏫 空教室推荐 (${payload.campusName} · ${payload.date})",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    if (payload.rooms.isEmpty()) {
+                                        Text("所选楼栋当前时段暂无空闲教室", fontSize = 13.sp)
+                                    } else {
+                                        payload.rooms.take(8).forEach { r ->
+                                            Text("• ${r.name} (${r.buildingName} · ${r.seats}座)", fontSize = 13.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        is Map<*, *> -> {
+                            val alarmTime = payload["alarmTimeStr"]?.toString()
+                            val courseName = payload["courseName"]?.toString()
+                            if (alarmTime != null && courseName != null) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                                    shape = RoundedCornerShape(12.dp),
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text("⏰ 自适应早起闹钟：$alarmTime", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        Spacer(Modifier.height(4.dp))
+                                        Text("首节课：$courseName (${payload["location"] ?: ""})", fontSize = 13.sp)
+                                    }
                                 }
                             }
                         }

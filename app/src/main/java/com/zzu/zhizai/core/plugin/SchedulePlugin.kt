@@ -1,77 +1,79 @@
 package com.zzu.zhizai.core.plugin
 
+import com.zzu.zhizai.core.ScheduleText
 import com.zzu.zhizai.data.model.Course
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
 
 /**
  * 课表查询插件 (SchedulePlugin)
- * 供 Agent 意图识别后调用，获取学生当天、明日或指定日期的排课与教室信息
+ * 支持查询今天、明天、后天、指定星期几及指定教学周的课表，自动使用真实当前教学周。
  */
 class SchedulePlugin(
-    private val courseProvider: suspend (week: Int, dayOfWeek: Int) -> List<Course>
+    private val currentWeekProvider: () -> Int,
+    private val courseProvider: suspend (week: Int, dayOfWeek: Int) -> List<Course>,
 ) : CampusPlugin {
 
     override val id: String = "query_schedule"
     override val name: String = "课表查询助手"
-    override val description: String = "查询郑州大学学生的课程表。支持查询'今天'、'明天'或指定星期几的课程名称、上课节次、上课教室和任课教师。"
+    override val description: String =
+        "查询郑州大学学生的课程表。支持查询今天、明天、后天或指定星期几的课程名称、节次、上课时间、教室和任课教师。"
 
     override val parameterSchema: JsonObject = buildJsonObject {
         put("type", "object")
         putJsonObject("properties") {
             putJsonObject("targetDay") {
                 put("type", "string")
-                put("description", "要查询的目标日期，可选值：'today' (今天), 'tomorrow' (明天), 'monday'...'sunday'")
+                put("description", "目标日期，支持 'today', 'tomorrow', 'day_after_tomorrow', 'monday'..'sunday' 或中文 '今天','明天','周一'..'周日'")
             }
             putJsonObject("weekNumber") {
                 put("type", "integer")
-                put("description", "指定教学周（1-20周），可选；若不提供则默认当前教学周")
+                put("description", "指定教学周（1-25周），不填则使用当前教学周")
             }
         }
-        put("required", kotlinx.serialization.json.buildJsonArray {
-            add(kotlinx.serialization.json.JsonPrimitive("targetDay"))
-        })
+        put("required", buildJsonArray { add(JsonPrimitive("targetDay")) })
     }
 
     override suspend fun execute(arguments: Map<String, JsonElement>): PluginResult {
-        val targetDay = arguments["targetDay"]?.jsonPrimitive?.content?.lowercase() ?: "today"
-        val week = arguments["weekNumber"]?.jsonPrimitive?.content?.toIntOrNull() ?: 5 // 默认第5周示例
+        val rawTarget = arguments["targetDay"]?.jsonPrimitive?.content?.trim().orEmpty().ifEmpty { "today" }
+        val explicitWeek = arguments["weekNumber"]?.jsonPrimitive?.content?.toIntOrNull()
 
         val today = LocalDate.now()
-        val targetDate = when (targetDay) {
-            "tomorrow" -> today.plusDays(1)
-            "today" -> today
-            else -> today
-        }
-        val dayOfWeek = targetDate.dayOfWeek.value // 1 (Mon) .. 7 (Sun)
+        val (targetDate, dayLabel) = resolveTargetDate(today, rawTarget)
+        val week = explicitWeek ?: currentWeekProvider()
+        val dayOfWeek = targetDate.dayOfWeek.value
 
         val courses = courseProvider(week, dayOfWeek)
+        val weekdayStr = ScheduleText.weekdayName(dayOfWeek)
 
         if (courses.isEmpty()) {
-            val dateLabel = if (targetDay == "tomorrow") "明天" else "今天"
             return PluginResult(
                 success = true,
-                textResult = "$dateLabel (第${week}周 星期${dayOfWeek}) 没有任何课程安排，可以自由规划自习或休息！",
-                uiPayload = emptyList<Course>()
+                textResult = "$dayLabel（第${week}周 $weekdayStr）没有课程安排，可以自由安排自习或休息。",
+                uiPayload = emptyList<Course>(),
             )
         }
 
         val builder = StringBuilder()
-        val dateLabel = if (targetDay == "tomorrow") "明天" else "今天"
-        builder.append("$dateLabel (第${week}周 星期${dayOfWeek}) 共计 ${courses.size} 节课程：\n")
+        builder.append("$dayLabel（第${week}周 $weekdayStr）共 ${courses.size} 门课程：\n")
         courses.sortedBy { it.startSection }.forEach { c ->
-            builder.append("• ${c.formatSectionTime()} | ${c.name} | 地点：${c.location} | 教师：${c.teacher}\n")
+            val teacherStr = if (c.teacher.isNotBlank()) " | 教师：${c.teacher}" else ""
+            builder.append("• ${c.getSectionText()} | ${c.name} | 地点：${c.location}$teacherStr\n")
         }
 
         return PluginResult(
             success = true,
             textResult = builder.toString().trimEnd(),
-            uiPayload = courses
+            uiPayload = courses,
         )
     }
 
@@ -81,6 +83,32 @@ class SchedulePlugin(
             put("name", id)
             put("description", description)
             put("parameters", parameterSchema)
+        }
+    }
+
+    companion object {
+        fun resolveTargetDate(today: LocalDate, raw: String): Pair<LocalDate, String> {
+            val normalized = raw.trim().lowercase()
+            return when {
+                normalized in setOf("today", "今天", "今日") -> today to "今天"
+                normalized in setOf("tomorrow", "明天", "明日") -> today.plusDays(1) to "明天"
+                normalized in setOf("day_after_tomorrow", "后天") -> today.plusDays(2) to "后天"
+                normalized.contains("mon") || normalized.contains("一") ->
+                    today.with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY)) to "周一"
+                normalized.contains("tue") || normalized.contains("二") ->
+                    today.with(TemporalAdjusters.nextOrSame(DayOfWeek.TUESDAY)) to "周二"
+                normalized.contains("wed") || normalized.contains("三") ->
+                    today.with(TemporalAdjusters.nextOrSame(DayOfWeek.WEDNESDAY)) to "周三"
+                normalized.contains("thu") || normalized.contains("四") ->
+                    today.with(TemporalAdjusters.nextOrSame(DayOfWeek.THURSDAY)) to "周四"
+                normalized.contains("fri") || normalized.contains("五") ->
+                    today.with(TemporalAdjusters.nextOrSame(DayOfWeek.FRIDAY)) to "周五"
+                normalized.contains("sat") || normalized.contains("六") ->
+                    today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY)) to "周六"
+                normalized.contains("sun") || normalized.contains("日") || normalized.contains("天") ->
+                    today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY)) to "周日"
+                else -> today to "今天"
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.zzu.zhizai.core.plugin
 
+import com.zzu.zhizai.core.ScheduleText
 import com.zzu.zhizai.data.model.Course
 import com.zzu.zhizai.data.model.UserProfile
 import kotlinx.serialization.json.JsonElement
@@ -9,33 +10,39 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
  * 课表自适应动态闹钟插件 (AlarmPlugin)
- * 核心创新点之一：根据明日首节课时间与学生通勤/洗漱画像，自动计算起跑闹钟时间并设置系统闹钟
+ * 依据真实教学周、教务节次时刻表和学生作息通勤耗时计算并设置系统闹钟。
  */
 class AlarmPlugin(
+    private val currentWeekProvider: (LocalDate) -> Int,
     private val courseProvider: suspend (week: Int, dayOfWeek: Int) -> List<Course>,
+    private val sectionTimeProvider: suspend (section: Int) -> Pair<LocalTime, LocalTime>,
     private val userProfileProvider: () -> UserProfile,
-    private val systemAlarmSetter: (hour: Int, minute: Int, message: String) -> Boolean
+    private val systemAlarmSetter: (hour: Int, minute: Int, message: String) -> Boolean,
+    private val alarmRecorder: (summary: String, triggerAtMillis: Long) -> Unit = { _, _ -> },
 ) : CampusPlugin {
 
     override val id: String = "set_adaptive_alarm"
     override val name: String = "课表自适应动态闹钟"
-    override val description: String = "根据次日课表和通勤耗时，智能计算最佳早起时间并设置系统闹钟。若明天无课或节假日，将自动关闭闹钟并建议安心休息。"
+    override val description: String =
+        "根据次日（或指定日期）首节课与个人通勤/洗漱耗时，智能计算最佳早起时间并设置系统闹钟。若次日无课，则建议关闭闹钟安心休息。"
 
     override val parameterSchema: JsonObject = buildJsonObject {
         put("type", "object")
         putJsonObject("properties") {
             putJsonObject("autoConfirm") {
                 put("type", "boolean")
-                put("description", "是否直接在手机系统设置该闹钟，为 true 则直接调用系统 AlarmManager 创建")
+                put("description", "是否直接调用系统闹钟创建，默认 true")
             }
             putJsonObject("extraBufferMinutes") {
                 put("type", "integer")
-                put("description", "额外需要的起床冗余时间（分钟），默认 0")
+                put("description", "额外起床缓冲分钟数，默认 0")
             }
         }
     }
@@ -46,25 +53,27 @@ class AlarmPlugin(
 
         val tomorrow = LocalDate.now().plusDays(1)
         val dayOfWeek = tomorrow.dayOfWeek.value
-        val week = 5 // 当前教学周示例
+        val week = currentWeekProvider(tomorrow)
 
         val courses = courseProvider(week, dayOfWeek)
         val profile = userProfileProvider()
 
         if (courses.isEmpty()) {
+            val summary = "明天 (${ScheduleText.weekdayName(dayOfWeek)}) 无课，建议安心休息"
+            alarmRecorder(summary, 0L)
             return PluginResult(
                 success = true,
-                textResult = "明天（星期${dayOfWeek}）全天无课！已为您自动静默早起闹钟，今晚请安心休息，无需早起。",
-                uiPayload = null
+                textResult = "明天（第${week}周 ${ScheduleText.weekdayName(dayOfWeek)}）全天无课！已为您静默早起闹钟，今晚请安心休息。",
+                uiPayload = null,
             )
         }
 
-        // 找到明天第一节课
         val firstCourse = courses.minByOrNull { it.startSection }!!
-        val classStartTime = getSectionStartTime(firstCourse.startSection)
+        val classStartTime = firstCourse.startTime?.let {
+            runCatching { LocalTime.parse(it) }.getOrNull()
+        } ?: sectionTimeProvider(firstCourse.startSection).first
 
-        // 计算总前置准备时间 (洗漱准备 + 宿舍到教室通勤 + 额外冗余)
-        val totalLeadMinutes = profile.morningPrepMinutes + profile.commuteMinutes + extraBuffer
+        val totalLeadMinutes = (profile.morningPrepMinutes + profile.commuteMinutes + extraBuffer).coerceAtLeast(0)
         val alarmTime = classStartTime.minusMinutes(totalLeadMinutes.toLong())
 
         val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
@@ -74,14 +83,23 @@ class AlarmPlugin(
         val message = "上课闹钟：${firstCourse.name} (${firstCourse.location})"
         val isSet = if (autoConfirm) {
             systemAlarmSetter(alarmTime.hour, alarmTime.minute, message)
-        } else false
+        } else {
+            false
+        }
+
+        val triggerAt = LocalDateTime.of(tomorrow, alarmTime)
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+        val statusSummary = "明日 $alarmTimeStr 闹钟（对应 $classTimeStr ${firstCourse.name}）"
+        alarmRecorder(statusSummary, triggerAt)
 
         val responseText = """
-            📅 明日首门课程：【${firstCourse.name}】
-            📍 上课地点：${firstCourse.location}（首节 ${classTimeStr} 上课）
-            ⏱️ 前置耗时预算：起床洗漱 ${profile.morningPrepMinutes} 分钟 + 宿舍至教学楼通勤 ${profile.commuteMinutes} 分钟
-            ⏰ 推荐闹钟时间：【$alarmTimeStr】
-            ${if (isSet) "✅ 已为您自动创建明日 $alarmTimeStr 的系统早起闹钟！" else "💡 闹钟时间已就绪，等待确认设置。"}
+            📅 明日首门课程：【${firstCourse.name}】（第${week}周 ${ScheduleText.weekdayName(dayOfWeek)}）
+            📍 上课地点：${firstCourse.location}（${classTimeStr} 上课）
+            ⏱️ 前置耗时预算：洗漱准备 ${profile.morningPrepMinutes} 分钟 + 宿舍通勤 ${profile.commuteMinutes} 分钟${if (extraBuffer != 0) " + 缓冲 ${extraBuffer} 分钟" else ""}
+            ⏰ 推荐起床闹钟：【$alarmTimeStr】
+            ${if (isSet) "✅ 已为您自动创建明日 $alarmTimeStr 的系统闹钟！" else "💡 闹钟建议已就绪（请确认或打开系统时钟查看）。"}
         """.trimIndent()
 
         return PluginResult(
@@ -90,26 +108,13 @@ class AlarmPlugin(
             uiPayload = mapOf(
                 "alarmHour" to alarmTime.hour,
                 "alarmMinute" to alarmTime.minute,
+                "alarmTimeStr" to alarmTimeStr,
+                "classTimeStr" to classTimeStr,
                 "courseName" to firstCourse.name,
-                "location" to firstCourse.location
-            )
+                "location" to firstCourse.location,
+                "isSet" to isSet,
+            ),
         )
-    }
-
-    private fun getSectionStartTime(section: Int): LocalTime {
-        return when (section) {
-            1 -> LocalTime.of(8, 0)
-            2 -> LocalTime.of(8, 55)
-            3 -> LocalTime.of(10, 10)
-            4 -> LocalTime.of(11, 5)
-            5 -> LocalTime.of(14, 0)
-            6 -> LocalTime.of(14, 55)
-            7 -> LocalTime.of(16, 10)
-            8 -> LocalTime.of(17, 5)
-            9 -> LocalTime.of(19, 0)
-            10 -> LocalTime.of(19, 55)
-            else -> LocalTime.of(8, 0)
-        }
     }
 
     override fun toToolDefinition(): JsonObject = buildJsonObject {
