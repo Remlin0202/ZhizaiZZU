@@ -1,0 +1,1080 @@
+package com.zzu.zhizai.ui.screens
+
+import android.widget.Toast
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.MeetingRoom
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zzu.zhizai.core.AppGraph
+import com.zzu.zhizai.core.agent.AgentMessage
+import com.zzu.zhizai.core.plugin.CampusPlugin
+import com.zzu.zhizai.ui.components.DockLayoutMode
+import kotlinx.coroutines.launch
+
+/** 「我的」二级详情页路由枚举 */
+enum class MineSubpage(val title: String, val subtitle: String) {
+    PLUGINS("智友插件中心", "端侧 Function Calling 工具开关与即时试用"),
+    LLM("大模型 API 引擎", "端侧直连云端兼容端点与连通性校验"),
+    PROFILE("作息、画像与宿舍", "起床通勤参数、推荐画像标签与宿舍电表绑定"),
+    APPEARANCE("外观与单手 Dock", "Material You 取色、悬浮停靠与零遮挡避让"),
+}
+
+@Composable
+fun MineSubpageHost(
+    appGraph: AppGraph,
+    subpage: MineSubpage,
+    reserveTopOrbSpace: Boolean = false,
+    onBack: () -> Unit,
+    onTryPlugin: (String) -> Unit,
+    onReplayOnboarding: () -> Unit = {},
+) {
+    val scheme = MaterialTheme.colorScheme
+    val reserveEndDp by animateDpAsState(
+        targetValue = if (reserveTopOrbSpace) 76.dp else 0.dp,
+        animationSpec = tween(260),
+        label = "subpageOrbReserve",
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(scheme.background),
+    ) {
+        Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 6.dp, end = 16.dp + reserveEndDp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "返回我的",
+                    tint = scheme.onBackground,
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = subpage.title,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subpage.subtitle,
+                    fontSize = 11.5.sp,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.65f))
+
+        when (subpage) {
+            MineSubpage.PLUGINS -> PluginHubSubpage(appGraph = appGraph, onTryPlugin = onTryPlugin)
+            MineSubpage.LLM -> LlmConfigSubpage(appGraph = appGraph)
+            MineSubpage.PROFILE -> ProfileAndDormSubpage(appGraph = appGraph)
+            MineSubpage.APPEARANCE -> AppearanceSubpage(
+                appGraph = appGraph,
+                onReplayOnboarding = onReplayOnboarding,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PluginHubSubpage(
+    appGraph: AppGraph,
+    onTryPlugin: (String) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
+    val plugins = remember(appGraph) { appGraph.pluginRegistry.getAllPlugins() }
+    val enabledCount = plugins.count { it.id !in uiPrefs.disabledPluginIds }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.primaryContainer.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = scheme.surface.copy(alpha = 0.9f),
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Extension,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "已激活 $enabledCount / ${plugins.size} 个校园能力插件",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onPrimaryContainer,
+                        )
+                        Text(
+                            text = "关闭后的工具不会发送给大模型，也不允许调用，兼顾精准度与省 Token。",
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = scheme.onPrimaryContainer.copy(alpha = 0.82f),
+                        )
+                    }
+                }
+            }
+        }
+
+        items(plugins, key = { it.id }) { plugin ->
+            val enabled = plugin.id !in uiPrefs.disabledPluginIds
+            PluginCard(
+                plugin = plugin,
+                enabled = enabled,
+                onToggle = { checked -> appGraph.prefsStore.setPluginEnabled(plugin.id, checked) },
+                onTry = { onTryPlugin(samplePromptForPlugin(plugin.id)) },
+            )
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "CampusPlugin 标准扩展契约",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = "所有能力均以 Kotlin 纯端侧声明式 JSON Schema 注册到 PluginRegistry，无需自建中转服务器即可随开关热插拔到「智友」上下文。",
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        item {
+            Spacer(
+                modifier = Modifier
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .height(88.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PluginCard(
+    plugin: CampusPlugin,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onTry: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (enabled) scheme.surface else scheme.surfaceVariant.copy(alpha = 0.42f),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (enabled) scheme.secondaryContainer else scheme.surfaceVariant,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = iconForPlugin(plugin.id),
+                            contentDescription = null,
+                            tint = if (enabled) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = plugin.name,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (enabled) scheme.onSurface else scheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = plugin.id,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = onToggle)
+            }
+
+            Text(
+                text = plugin.description,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                color = scheme.onSurfaceVariant,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (enabled) scheme.primaryContainer else scheme.surfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(enabled = enabled, onClick = onTry),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = if (enabled) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (enabled) "试用插件" else "已停用",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (enabled) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LlmConfigSubpage(appGraph: AppGraph) {
+    val scope = rememberCoroutineScope()
+    val scheme = MaterialTheme.colorScheme
+
+    var apiKey by remember { mutableStateOf(appGraph.tokenStore.llmApiKey) }
+    var baseUrl by remember { mutableStateOf(appGraph.prefsStore.llmBaseUrl) }
+    var model by remember { mutableStateOf(appGraph.prefsStore.llmModel) }
+    var showKey by remember { mutableStateOf(false) }
+
+    var testing by remember { mutableStateOf(false) }
+    var testSuccess by remember { mutableStateOf<Boolean?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    val presets = listOf(
+        Triple("DeepSeek Chat", "https://api.deepseek.com/v1", "deepseek-chat"),
+        Triple("OpenAI 4o-mini", "https://api.openai.com/v1", "gpt-4o-mini"),
+        Triple("通义千问 Plus", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
+    )
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.surface,
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "常用 OpenAI 兼容预设",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        presets.forEach { (label, url, mdl) ->
+                            FilterChip(
+                                selected = baseUrl == url && model == mdl,
+                                onClick = {
+                                    baseUrl = url
+                                    model = mdl
+                                },
+                                label = { Text(label, fontSize = 11.5.sp) },
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        label = { Text("API Key（本地加密存储，直连官方服务）") },
+                        singleLine = true,
+                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showKey = !showKey }) {
+                                Icon(
+                                    if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = "显示/隐藏密钥",
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    OutlinedTextField(
+                        value = baseUrl,
+                        onValueChange = { baseUrl = it },
+                        label = { Text("API Endpoint Base URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    OutlinedTextField(
+                        value = model,
+                        onValueChange = { model = it },
+                        label = { Text("模型名称 (Model ID)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = {
+                                appGraph.updateLlmConfig(baseUrl, apiKey, model)
+                                testSuccess = true
+                                statusMessage = "配置已加密保存到本地手机"
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("仅保存")
+                        }
+                        Button(
+                            enabled = !testing,
+                            onClick = {
+                                appGraph.updateLlmConfig(baseUrl, apiKey, model)
+                                scope.launch {
+                                    testing = true
+                                    statusMessage = null
+                                    val result = appGraph.llmClient.chatCompletion(
+                                        listOf(AgentMessage(role = "user", content = "请只回复 OK 两个字母")),
+                                    )
+                                    testing = false
+                                    result.onSuccess { msg ->
+                                        testSuccess = true
+                                        statusMessage = "连通成功：${msg.content.trim().take(80)}"
+                                    }.onFailure { err ->
+                                        testSuccess = false
+                                        statusMessage = "连通失败：${err.localizedMessage ?: "请检查网络与 Key"}"
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1.4f),
+                        ) {
+                            if (testing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp,
+                                    color = scheme.onPrimary,
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(if (testing) "校验中…" else "保存并测试连通性")
+                        }
+                    }
+
+                    statusMessage?.let { msg ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (testSuccess == true) scheme.secondaryContainer else scheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = msg,
+                                fontSize = 12.sp,
+                                color = if (testSuccess == true) scheme.onSecondaryContainer else scheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(
+                modifier = Modifier
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .height(88.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProfileAndDormSubpage(appGraph: AppGraph) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val scheme = MaterialTheme.colorScheme
+
+    val profile by appGraph.userProfile.collectAsStateWithLifecycle()
+    val authStatus by appGraph.authRepo.statusFlow.collectAsStateWithLifecycle()
+
+    var morningPrep by remember(profile.morningPrepMinutes) { mutableIntStateOf(profile.morningPrepMinutes) }
+    var commute by remember(profile.commuteMinutes) { mutableIntStateOf(profile.commuteMinutes) }
+    var campus by remember(profile.campus) { mutableStateOf(profile.campus) }
+    var grade by remember(profile.grade) { mutableStateOf(profile.grade) }
+    var major by remember(profile.major) { mutableStateOf(profile.major) }
+    var interestTags by remember(profile.interestTags) { mutableStateOf(profile.interestTags) }
+    var customTag by remember { mutableStateOf("") }
+
+    var showRoomPicker by remember { mutableStateOf(false) }
+    var showCasLogin by remember { mutableStateOf(false) }
+    var isSyncing by remember { mutableStateOf(false) }
+
+    val lightLabel = appGraph.prefsStore.lightRoomLabel ?: appGraph.prefsStore.lightRoomId ?: "未绑定"
+    val acLabel = appGraph.prefsStore.acRoomLabel ?: appGraph.prefsStore.acRoomId ?: "未绑定"
+    val presetCampuses = listOf("主校区", "南校区", "北校区", "东校区")
+    val presetTags = listOf("学科竞赛", "人工智能", "保研推免", "奖助学金", "创新创业", "社会实践")
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.surface,
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Alarm, contentDescription = null, tint = scheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("自适应闹钟前置耗时", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    MinuteStepperRow(
+                        label = "起床洗漱耗时",
+                        minutes = morningPrep,
+                        onDecrease = { if (morningPrep > 5) morningPrep -= 5 },
+                        onIncrease = { if (morningPrep < 90) morningPrep += 5 },
+                    )
+                    MinuteStepperRow(
+                        label = "宿舍到教室通勤",
+                        minutes = commute,
+                        onDecrease = { if (commute > 5) commute -= 5 },
+                        onIncrease = { if (commute < 60) commute += 5 },
+                    )
+                    Text(
+                        text = "合计提前 ${morningPrep + commute} 分钟响铃（如 08:00 上课 → 明早 ${"%02d:%02d".format((480 - morningPrep - commute) / 60, (480 - morningPrep - commute) % 60)}）",
+                        fontSize = 11.5.sp,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.surface,
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("个人学业与雷达画像", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        presetCampuses.forEach { c ->
+                            FilterChip(
+                                selected = campus == c,
+                                onClick = { campus = c },
+                                label = { Text(c, fontSize = 12.sp) },
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = grade,
+                            onValueChange = { grade = it },
+                            label = { Text("年级") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                            modifier = Modifier.weight(0.9f),
+                        )
+                        OutlinedTextField(
+                            value = major,
+                            onValueChange = { major = it },
+                            label = { Text("专业") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.3f),
+                        )
+                    }
+                    Text("雷达优先关注标签", fontSize = 12.sp, color = scheme.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        (presetTags + interestTags).distinct().forEach { tag ->
+                            val active = tag in interestTags
+                            FilterChip(
+                                selected = active,
+                                onClick = {
+                                    interestTags = if (active) interestTags - tag else interestTags + tag
+                                },
+                                label = { Text(tag, fontSize = 11.5.sp) },
+                                trailingIcon = if (active && tag !in presetTags) {
+                                    {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = "移除",
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                } else null,
+                            )
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = customTag,
+                            onValueChange = { customTag = it },
+                            label = { Text("自定义关注词（如：数学建模）") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val t = customTag.trim()
+                                if (t.isNotEmpty() && t !in interestTags) {
+                                    interestTags = interestTags + t
+                                }
+                                customTag = ""
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            val updated = profile.copy(
+                                morningPrepMinutes = morningPrep,
+                                commuteMinutes = commute,
+                                campus = campus.trim().ifEmpty { profile.campus },
+                                grade = grade.trim().ifEmpty { profile.grade },
+                                major = major.trim().ifEmpty { profile.major },
+                                interestTags = interestTags.ifEmpty { listOf("学科竞赛") },
+                            )
+                            appGraph.updateProfile(updated)
+                            scope.launch {
+                                appGraph.newsRepo.rescoreAllByProfile()
+                                Toast.makeText(context, "作息与雷达画像已更新", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("保存作息与画像设置")
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.surface,
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("宿舍电表与统一身份认证", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Text("照明房间：$lightLabel", fontSize = 12.sp, color = scheme.onSurfaceVariant)
+                    Text("空调房间：$acLabel", fontSize = 12.sp, color = scheme.onSurfaceVariant)
+                    Text(
+                        text = if (authStatus.loggedIn) "当前认证学号：${authStatus.account.orEmpty()}" else "尚未登录统一身份认证（可本地离线演示）",
+                        fontSize = 12.sp,
+                        color = if (authStatus.loggedIn) scheme.primary else scheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { showRoomPicker = true }, modifier = Modifier.weight(1f)) {
+                            Text("切换宿舍房间")
+                        }
+                        if (authStatus.loggedIn) {
+                            Button(
+                                enabled = !isSyncing,
+                                onClick = {
+                                    scope.launch {
+                                        isSyncing = true
+                                        val summary = appGraph.syncCampusAll()
+                                        isSyncing = false
+                                        Toast.makeText(context, summary, Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(if (isSyncing) "同步中…" else "同步校内数据")
+                            }
+                        } else {
+                            Button(onClick = { showCasLogin = true }, modifier = Modifier.weight(1f)) {
+                                Text("登录 CAS")
+                            }
+                        }
+                    }
+                    if (authStatus.loggedIn) {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    appGraph.logoutCampus()
+                                    Toast.makeText(context, "已清除校园会话凭证", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("退出校园登录")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(
+                modifier = Modifier
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .height(88.dp),
+            )
+        }
+    }
+
+    if (showRoomPicker) {
+        RoomPickerDialog(
+            appGraph = appGraph,
+            onDismiss = { showRoomPicker = false },
+            onSelected = { msg ->
+                showRoomPicker = false
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
+
+    if (showCasLogin) {
+        CasLoginDialog(
+            appGraph = appGraph,
+            onDismiss = { showCasLogin = false },
+            onLoginAndSyncSuccess = { msg ->
+                showCasLogin = false
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            },
+        )
+    }
+}
+
+@Composable
+private fun AppearanceSubpage(
+    appGraph: AppGraph,
+    onReplayOnboarding: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.surface,
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Palette, contentDescription = null, tint = scheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("视觉配色与悬浮手势", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    SettingToggleRow(
+                        title = "Android Wallpaper 动态取色",
+                        subtitle = "自动提取系统壁纸低饱和主色，界面与「智友」伴侣球同步焕彩",
+                        checked = uiPrefs.dynamicColorEnabled,
+                        onCheckedChange = { appGraph.prefsStore.setDynamicColorEnabled(it) },
+                    )
+
+                    HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.6f))
+
+                    Text(
+                        text = "悬浮导航 Dock 停靠位置（长按或轻点胶囊 ⇄ 可随时快切）",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                    )
+                    DockLayoutMode.entries.forEach { mode ->
+                        AvoidPolicyOption(
+                            selected = uiPrefs.dockLayout == mode,
+                            title = "${mode.label}（${mode.shortBadge}）",
+                            subtitle = mode.description,
+                            onClick = { appGraph.prefsStore.setDockLayout(mode) },
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.surface,
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.SmartToy, contentDescription = null, tint = scheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("「智友」智能避让策略", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    AvoidPolicyOption(
+                        selected = !uiPrefs.orbTopSafeMode,
+                        title = "Dock 同排伴侣 + 滚动贴边隐退（推荐）",
+                        subtitle = "平时与悬浮 Dock 并排居于安全带，列表滑动时半贴右边让出卡片与复选框",
+                        onClick = { appGraph.prefsStore.setOrbTopSafeMode(false) },
+                    )
+
+                    AvoidPolicyOption(
+                        selected = uiPrefs.orbTopSafeMode,
+                        title = "右上角标题栏安全停靠",
+                        subtitle = "常驻顶部标题留白区（与内容零交叉），底部画面完整留白",
+                        onClick = { appGraph.prefsStore.setOrbTopSafeMode(true) },
+                    )
+                }
+            }
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.surface,
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = CircleShape,
+                            color = scheme.primaryContainer,
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = scheme.primary,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "启动片头与交互式引导",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "重温「智友」开屏觉醒动画，并体验 3/4 形变与四向 Dock 互动引导。",
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onReplayOnboarding,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "重温初次启动动画与新手引导",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, scheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+                    Icon(
+                        Icons.Rounded.Security,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "端侧零服务器隐私架构",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onSurface,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "CAS 凭据、教务课表与一卡通读数均保留在本机 Room 与 Keystore 加密存储，不经任何第三方中转服务器。",
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(
+                modifier = Modifier
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .height(88.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
+            Text(subtitle, fontSize = 11.5.sp, lineHeight = 16.sp, color = scheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun AvoidPolicyOption(
+    selected: Boolean,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) scheme.primaryContainer.copy(alpha = 0.65f) else scheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, if (selected) scheme.primary else scheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
+                Text(subtitle, fontSize = 11.5.sp, color = scheme.onSurfaceVariant)
+            }
+            if (selected) {
+                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = scheme.primary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MinuteStepperRow(
+    label: String,
+    minutes: Int,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 13.sp, color = scheme.onSurface)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onDecrease, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Rounded.Remove, contentDescription = "减少", modifier = Modifier.size(16.dp))
+            }
+            Text(
+                text = "$minutes 分钟",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = scheme.primary,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+            IconButton(onClick = onIncrease, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Rounded.Add, contentDescription = "增加", modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+private fun iconForPlugin(id: String): ImageVector = when (id) {
+    "query_schedule" -> Icons.Rounded.CalendarMonth
+    "query_empty_classrooms" -> Icons.Rounded.MeetingRoom
+    "set_adaptive_alarm" -> Icons.Rounded.Alarm
+    "manage_todo" -> Icons.Rounded.TaskAlt
+    "query_dorm_electricity" -> Icons.Rounded.Bolt
+    "campus_radar" -> Icons.Rounded.Radar
+    else -> Icons.Rounded.AutoAwesome
+}
+
+private fun samplePromptForPlugin(id: String): String = when (id) {
+    "query_schedule" -> "帮我查一下今天的课表安排以及明天早上有没有课"
+    "query_empty_classrooms" -> "帮我查询当前时间点主校区有哪些空教室适合自习"
+    "set_adaptive_alarm" -> "帮我依据明早第一节课与洗漱通勤参数计算自适应闹钟"
+    "manage_todo" -> "列出我目前所有未完成待办事项，按截止紧急程度排序"
+    "query_dorm_electricity" -> "查一下我宿舍当前的照明与空调电费余额，以及预计还能用几天"
+    "campus_radar" -> "用官网资讯雷达查一下近期和我专业匹配的学科竞赛通知"
+    else -> "介绍一下你当前启用的校园工具插件"
+}

@@ -6,21 +6,29 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 插件中心管理器 (基于 ohmypi 的动态工具注册中心)
- * 管理系统内置工具与第三方开发者通过 Harness 模式注入的自定义插件
+ * 管理系统内置工具与第三方开发者通过 Harness 模式注入的自定义插件，
+ * 并支持在「智友插件中心」按用户开关实时热插拔工具暴露与调用。
  */
-class PluginRegistry {
+class PluginRegistry(
+    private val isDisabledPredicate: (String) -> Boolean = { false },
+) {
 
     private val plugins = ConcurrentHashMap<String, CampusPlugin>()
+    private val orderedIds = Collections.synchronizedList(mutableListOf<String>())
 
     /**
-     * 注册插件
+     * 注册插件（保持确定顺序以便插件中心稳定展示）
      */
     fun register(plugin: CampusPlugin) {
-        plugins[plugin.id] = plugin
+        val existed = plugins.put(plugin.id, plugin) != null
+        if (!existed) {
+            orderedIds.add(plugin.id)
+        }
     }
 
     /**
@@ -38,14 +46,21 @@ class PluginRegistry {
     /**
      * 获取全部已安装插件
      */
-    fun getAllPlugins(): List<CampusPlugin> = plugins.values.toList()
+    fun getAllPlugins(): List<CampusPlugin> {
+        val snapshotIds = synchronized(orderedIds) { orderedIds.toList() }
+        return snapshotIds.mapNotNull { plugins[it] }
+    }
+
+    fun isPluginEnabled(id: String): Boolean = plugins.containsKey(id) && !isDisabledPredicate(id)
+
+    fun getEnabledPlugins(): List<CampusPlugin> = getAllPlugins().filter { !isDisabledPredicate(it.id) }
 
     /**
-     * 导出为大模型 Tool Calling 标准格式列表
+     * 导出当前已启用插件为大模型 Tool Calling 标准格式列表
      */
     fun exportToolsDefinition(): JsonArray {
         return buildJsonArray {
-            plugins.values.forEach { plugin ->
+            getEnabledPlugins().forEach { plugin ->
                 add(plugin.toToolDefinition())
             }
         }
@@ -60,6 +75,13 @@ class PluginRegistry {
                 success = false,
                 textResult = "未找到名为 '$toolName' 的插件，请检查工具名称。"
             )
+
+        if (isDisabledPredicate(toolName)) {
+            return PluginResult(
+                success = false,
+                textResult = "插件「${plugin.name}」已在智友插件中心关闭，如需使用请先重新开启。"
+            )
+        }
 
         return try {
             plugin.execute(arguments)

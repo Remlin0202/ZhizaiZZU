@@ -3,9 +3,19 @@ package com.zzu.zhizai.data.prefs
 import android.content.Context
 import android.content.SharedPreferences
 import com.zzu.zhizai.data.model.UserProfile
+import com.zzu.zhizai.ui.components.DockLayoutMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+
+data class UiPrefs(
+    val dynamicColorEnabled: Boolean = true,
+    val dockLayout: DockLayoutMode = DockLayoutMode.BOTTOM_CENTER,
+    val orbTopSafeMode: Boolean = false,
+    val adaptiveAlarmEnabled: Boolean = true,
+    val disabledPluginIds: Set<String> = emptySet(),
+    val onboardingCompleted: Boolean = false,
+)
 
 /**
  * 非敏感应用设置与校园元数据持久化（SharedPreferences: zhizai_prefs）。
@@ -25,6 +35,61 @@ class AppPrefsStore(context: Context) {
 
     private val _profileFlow = MutableStateFlow(loadUserProfile())
     val profileFlow: StateFlow<UserProfile> = _profileFlow.asStateFlow()
+
+    private val _uiPrefsFlow = MutableStateFlow(loadUiPrefs())
+    val uiPrefsFlow: StateFlow<UiPrefs> = _uiPrefsFlow.asStateFlow()
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_UI_DYNAMIC_COLOR, enabled).apply()
+        _uiPrefsFlow.value = _uiPrefsFlow.value.copy(dynamicColorEnabled = enabled)
+    }
+
+    fun setDockLayout(mode: DockLayoutMode) {
+        prefs.edit()
+            .putString(KEY_UI_DOCK_LAYOUT, mode.name)
+            .putBoolean(KEY_UI_DOCK_RIGHT, mode == DockLayoutMode.BOTTOM_RIGHT)
+            .apply()
+        _uiPrefsFlow.value = _uiPrefsFlow.value.copy(dockLayout = mode)
+    }
+
+    fun setOrbTopSafeMode(topSafe: Boolean) {
+        prefs.edit().putBoolean(KEY_UI_ORB_TOP_SAFE, topSafe).apply()
+        _uiPrefsFlow.value = _uiPrefsFlow.value.copy(orbTopSafeMode = topSafe)
+    }
+
+    fun setAdaptiveAlarmEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_UI_ADAPTIVE_ALARM, enabled).apply()
+        _uiPrefsFlow.value = _uiPrefsFlow.value.copy(adaptiveAlarmEnabled = enabled)
+    }
+
+    fun setPluginEnabled(pluginId: String, enabled: Boolean) {
+        val next = _uiPrefsFlow.value.disabledPluginIds.toMutableSet()
+        if (enabled) next.remove(pluginId) else next.add(pluginId)
+        val immutable = next.toSet()
+        prefs.edit().putStringSet(KEY_UI_DISABLED_PLUGINS, immutable).apply()
+        _uiPrefsFlow.value = _uiPrefsFlow.value.copy(disabledPluginIds = immutable)
+    }
+
+    fun setOnboardingCompleted(completed: Boolean) {
+        prefs.edit().putBoolean(KEY_UI_ONBOARDING_COMPLETED, completed).apply()
+        _uiPrefsFlow.value = _uiPrefsFlow.value.copy(onboardingCompleted = completed)
+    }
+
+    private fun loadUiPrefs(): UiPrefs {
+        val savedLayoutName = prefs.getString(KEY_UI_DOCK_LAYOUT, null)
+        val legacyRight = prefs.getBoolean(KEY_UI_DOCK_RIGHT, false)
+        val dockLayout = savedLayoutName
+            ?.let { name -> DockLayoutMode.entries.firstOrNull { it.name == name } }
+            ?: if (legacyRight) DockLayoutMode.BOTTOM_RIGHT else DockLayoutMode.BOTTOM_CENTER
+        return UiPrefs(
+            dynamicColorEnabled = prefs.getBoolean(KEY_UI_DYNAMIC_COLOR, true),
+            dockLayout = dockLayout,
+            orbTopSafeMode = prefs.getBoolean(KEY_UI_ORB_TOP_SAFE, false),
+            adaptiveAlarmEnabled = prefs.getBoolean(KEY_UI_ADAPTIVE_ALARM, true),
+            disabledPluginIds = prefs.getStringSet(KEY_UI_DISABLED_PLUGINS, emptySet()).orEmpty().toSet(),
+            onboardingCompleted = prefs.getBoolean(KEY_UI_ONBOARDING_COMPLETED, false),
+        )
+    }
 
     var llmBaseUrl: String
         get() = prefs.getString(KEY_LLM_BASE_URL, DEFAULT_LLM_BASE_URL) ?: DEFAULT_LLM_BASE_URL
@@ -188,5 +253,13 @@ class AppPrefsStore(context: Context) {
         private const val KEY_PROFILE_COMMUTE = "profile_commute"
         private const val KEY_PROFILE_BUILDING = "profile_building"
         private const val KEY_PROFILE_ROOM = "profile_room"
+
+        private const val KEY_UI_DYNAMIC_COLOR = "ui_dynamic_color"
+        private const val KEY_UI_DOCK_LAYOUT = "ui_dock_layout"
+        private const val KEY_UI_DOCK_RIGHT = "ui_dock_right"
+        private const val KEY_UI_ORB_TOP_SAFE = "ui_orb_top_safe"
+        private const val KEY_UI_ADAPTIVE_ALARM = "ui_adaptive_alarm"
+        private const val KEY_UI_DISABLED_PLUGINS = "ui_disabled_plugins"
+        private const val KEY_UI_ONBOARDING_COMPLETED = "ui_onboarding_completed"
     }
 }

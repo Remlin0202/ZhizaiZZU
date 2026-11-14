@@ -49,7 +49,8 @@ class ShareImportActivity : ComponentActivity() {
         val appGraph = AppGraph.get(applicationContext)
 
         setContent {
-            ZhizaiTheme {
+            val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsState()
+            ZhizaiTheme(dynamicColor = uiPrefs.dynamicColorEnabled) {
                 val scope = rememberCoroutineScope()
                 var isAnalyzing by remember { mutableStateOf(imageUri != null) }
                 var parseError by remember { mutableStateOf<String?>(null) }
@@ -89,7 +90,7 @@ class ShareImportActivity : ComponentActivity() {
                 AlertDialog(
                     onDismissRequest = { finish() },
                     title = {
-                        Text(text = "灵犀 · 截图转待办", fontWeight = FontWeight.Bold)
+                        Text(text = "智友 · 截图转待办", fontWeight = FontWeight.Bold)
                     },
                     text = {
                         Column(

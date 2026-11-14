@@ -1,0 +1,358 @@
+package com.zzu.zhizai
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.zzu.zhizai.core.agent.AgentEngine
+import com.zzu.zhizai.core.agent.LlmClient
+import com.zzu.zhizai.core.plugin.CampusPlugin
+import com.zzu.zhizai.core.plugin.PluginRegistry
+import com.zzu.zhizai.core.plugin.PluginResult
+import com.zzu.zhizai.data.model.UserProfile
+import com.zzu.zhizai.ui.assistant.BallMood
+import com.zzu.zhizai.ui.assistant.OrbAvoidMode
+import com.zzu.zhizai.ui.components.DockLayoutMode
+import com.zzu.zhizai.ui.assistant.clampedDragOffset
+import com.zzu.zhizai.ui.assistant.computeBallBottomGap
+import com.zzu.zhizai.ui.assistant.computeBallScale
+import com.zzu.zhizai.ui.assistant.computeMorphWindowGeometry
+import com.zzu.zhizai.ui.assistant.computeOrbPlacement
+import com.zzu.zhizai.ui.assistant.cubicEaseInOut
+import com.zzu.zhizai.ui.assistant.sampleSwayOffsetRatio
+import com.zzu.zhizai.ui.assistant.snapHorizontalEdgeOffset
+import com.zzu.zhizai.ui.onboarding.computeSplashChoreography
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AssistantBallAndAgentStateTest {
+
+    @Test
+    fun `ball bottom gap and scale prevent overlapping navigation and chat send button`() {
+        assertEquals(92.dp, computeBallBottomGap(chatOverlayOpen = false, inChatTab = false, imeVisible = false))
+        assertEquals(200.dp, computeBallBottomGap(chatOverlayOpen = false, inChatTab = true, imeVisible = false))
+        assertEquals(128.dp, computeBallBottomGap(chatOverlayOpen = false, inChatTab = true, imeVisible = true))
+        assertEquals(128.dp, computeBallBottomGap(chatOverlayOpen = true, inChatTab = false, imeVisible = false))
+        assertEquals(128.dp, computeBallBottomGap(chatOverlayOpen = true, inChatTab = true, imeVisible = true))
+
+        assertEquals(1f, computeBallScale(chatOverlayOpen = false, inChatTab = false), 0.001f)
+        assertEquals(0.72f, computeBallScale(chatOverlayOpen = true, inChatTab = false), 0.001f)
+        assertEquals(0.72f, computeBallScale(chatOverlayOpen = false, inChatTab = true), 0.001f)
+    }
+
+    @Test
+    fun `clampedDragOffset and sampleSwayOffsetRatio obey safe bounds and envelopes`() {
+        assertEquals(
+            Offset(-300f, -500f),
+            clampedDragOffset(Offset(-450f, -900f), maxDragX = -300f, maxDragY = -500f),
+        )
+        assertEquals(
+            Offset(0f, 0f),
+            clampedDragOffset(Offset(40f, 90f), maxDragX = -300f, maxDragY = -500f),
+        )
+        assertEquals(
+            Offset(0f, 0f),
+            clampedDragOffset(Offset(-20f, -30f), maxDragX = 0f, maxDragY = 0f),
+        )
+
+        assertEquals(Offset.Zero, sampleSwayOffsetRatio(BallMood.IDLE, 0.5f))
+        assertEquals(Offset.Zero, sampleSwayOffsetRatio(BallMood.CLICK, 0f))
+        assertEquals(Offset.Zero, sampleSwayOffsetRatio(BallMood.CLICK, 1f))
+
+        val lookMid = sampleSwayOffsetRatio(BallMood.LOOK_AROUND, 0.5f)
+        assertTrue(lookMid.x > 0.03f)
+        assertTrue(lookMid.y < -0.01f)
+
+        assertEquals(
+            Offset(-300f, -220f),
+            snapHorizontalEdgeOffset(Offset(-210f, -220f), maxDragX = -300f, maxDragY = -500f),
+        )
+        assertEquals(
+            Offset(0f, -220f),
+            snapHorizontalEdgeOffset(Offset(-80f, -220f), maxDragX = -300f, maxDragY = -500f),
+        )
+    }
+
+    @Test
+    fun `predictive back visual maps gesture progress and edge direction cleanly`() {
+        val rest = computePredictiveBackVisual(progress = 0f, swipeFromRight = false)
+        assertEquals(1f, rest.scale, 0.001f)
+        assertEquals(0.dp, rest.cornerRadius)
+        assertEquals(0f, rest.translationXFactor, 0.001f)
+
+        val midLeft = computePredictiveBackVisual(progress = 0.5f, swipeFromRight = false, isOverlay = true)
+        assertEquals(0.93f, midLeft.scale, 0.001f)
+        assertEquals(14.dp, midLeft.cornerRadius)
+        assertTrue(midLeft.translationXFactor > 0f)
+
+        val midRight = computePredictiveBackVisual(progress = 0.5f, swipeFromRight = true, isOverlay = false)
+        assertEquals(0.96f, midRight.scale, 0.001f)
+        assertEquals(11.dp, midRight.cornerRadius)
+        assertTrue(midRight.translationXFactor < 0f)
+    }
+
+    @Test
+    fun `agent engine updates historyFlow and resets isThinking even without api key`() = runBlocking {
+        val engine = AgentEngine(
+            llmClient = LlmClient(baseUrl = "https://api.deepseek.com", apiKey = "", model = "deepseek-chat"),
+            pluginRegistry = PluginRegistry(),
+            userProfileProvider = { UserProfile() },
+        )
+
+        assertFalse(engine.isThinking.value)
+        assertTrue(engine.historyFlow.value.isEmpty())
+
+        val reply = engine.sendMessage("明天有课吗？")
+        assertEquals("assistant", reply.role)
+        assertFalse(engine.isThinking.value)
+        assertEquals("", engine.statusText.value)
+        assertEquals(2, engine.historyFlow.value.size)
+
+        engine.clearHistory()
+        assertTrue(engine.historyFlow.value.isEmpty())
+    }
+
+    @Test
+    fun `cubicEaseInOut follows smooth clamped S-curve for rive crossfades`() {
+        assertEquals(0f, cubicEaseInOut(-0.2f), 0.0001f)
+        assertEquals(0f, cubicEaseInOut(0f), 0.0001f)
+        assertEquals(0.5f, cubicEaseInOut(0.5f), 0.0001f)
+        assertEquals(1f, cubicEaseInOut(1f), 0.0001f)
+        assertEquals(1f, cubicEaseInOut(1.5f), 0.0001f)
+
+        assertTrue(cubicEaseInOut(0.25f) < 0.25f)
+        assertTrue(cubicEaseInOut(0.75f) > 0.75f)
+    }
+
+    @Test
+    fun `computeOrbPlacement adapts to all dock layouts, narrow screens, scrolling, and top safe slot`() {
+        val centered = computeOrbPlacement(
+            morphOpen = false,
+            avoidMode = OrbAvoidMode.SMART_DOCK_BUDDY,
+            dockLayout = DockLayoutMode.BOTTOM_CENTER,
+            dockWidthDp = 240.dp,
+            containerWidthDp = 411.dp,
+            isListScrolling = false,
+            inSubpage = false,
+        )
+        assertFalse(centered.dockAtTop)
+        assertEquals(10.dp, centered.endMargin)
+        assertEquals(0.dp, centered.bottomMargin)
+        assertEquals(0.dp, centered.retreatShiftX)
+
+        val centeredNarrow = computeOrbPlacement(
+            morphOpen = false,
+            avoidMode = OrbAvoidMode.SMART_DOCK_BUDDY,
+            dockLayout = DockLayoutMode.BOTTOM_CENTER,
+            dockWidthDp = 250.dp,
+            containerWidthDp = 320.dp,
+            isListScrolling = false,
+            inSubpage = false,
+        )
+        assertFalse(centeredNarrow.dockAtTop)
+        assertEquals(68.dp, centeredNarrow.bottomMargin)
+
+        val rightHanded = computeOrbPlacement(
+            morphOpen = false,
+            avoidMode = OrbAvoidMode.SMART_DOCK_BUDDY,
+            dockLayout = DockLayoutMode.BOTTOM_RIGHT,
+            dockWidthDp = 230.dp,
+            containerWidthDp = 411.dp,
+            isListScrolling = false,
+            inSubpage = false,
+        )
+        assertFalse(rightHanded.dockAtTop)
+        assertEquals(250.dp, rightHanded.endMargin)
+
+        val rightVertical = computeOrbPlacement(
+            morphOpen = false,
+            avoidMode = OrbAvoidMode.SMART_DOCK_BUDDY,
+            dockLayout = DockLayoutMode.RIGHT_VERTICAL,
+            dockWidthDp = 0.dp,
+            containerWidthDp = 411.dp,
+            isListScrolling = false,
+            inSubpage = false,
+        )
+        assertFalse(rightVertical.dockAtTop)
+        assertEquals(10.dp, rightVertical.endMargin)
+        assertEquals(4.dp, rightVertical.bottomMargin)
+
+        val rightVerticalScrolling = computeOrbPlacement(
+            morphOpen = false,
+            avoidMode = OrbAvoidMode.SMART_DOCK_BUDDY,
+            dockLayout = DockLayoutMode.RIGHT_VERTICAL,
+            dockWidthDp = 0.dp,
+            containerWidthDp = 411.dp,
+            isListScrolling = true,
+            inSubpage = false,
+        )
+        assertTrue(rightVerticalScrolling.retreatShiftX > 0.dp)
+        assertEquals(8.dp, rightVerticalScrolling.bottomMargin)
+        assertTrue(rightVerticalScrolling.restingAlpha < 1f)
+
+        val leftVertical = computeOrbPlacement(
+            morphOpen = false,
+            avoidMode = OrbAvoidMode.SMART_DOCK_BUDDY,
+            dockLayout = DockLayoutMode.LEFT_VERTICAL,
+            dockWidthDp = 0.dp,
+            containerWidthDp = 411.dp,
+            isListScrolling = false,
+            inSubpage = false,
+        )
+        assertFalse(leftVertical.dockAtTop)
+        assertEquals(10.dp, leftVertical.endMargin)
+        assertEquals(0.dp, leftVertical.bottomMargin)
+
+        val scrolling = computeOrbPlacement(
+            morphOpen = false,
+            avoidMode = OrbAvoidMode.SMART_DOCK_BUDDY,
+            dockLayout = DockLayoutMode.BOTTOM_CENTER,
+            dockWidthDp = 240.dp,
+            containerWidthDp = 411.dp,
+            isListScrolling = true,
+            inSubpage = false,
+        )
+        assertTrue(scrolling.retreatShiftX > 0.dp)
+        assertTrue(scrolling.restingAlpha < 1f)
+        assertTrue(scrolling.bottomMargin > 100.dp)
+
+        val topSafe = computeOrbPlacement(
+            morphOpen = false,
+            avoidMode = OrbAvoidMode.TOP_SAFE_DOCK,
+            dockLayout = DockLayoutMode.RIGHT_VERTICAL,
+            dockWidthDp = 230.dp,
+            containerWidthDp = 411.dp,
+            isListScrolling = true,
+            inSubpage = false,
+        )
+        assertTrue(topSafe.dockAtTop)
+        assertEquals(12.dp, topSafe.endMargin)
+        assertTrue(topSafe.topMargin > 0.dp)
+    }
+
+    @Test
+    fun `computeMorphWindowGeometry interpolates cleanly from orb origin to top floating card`() {
+        val orb = Offset(960f, 2080f)
+        val winCenter = Offset(540f, 880f)
+        val winSize = IntSize(1020, 1600)
+
+        val start = computeMorphWindowGeometry(
+            morphFraction = 0f,
+            orbCenter = orb,
+            windowCenter = winCenter,
+            windowSize = winSize,
+            orbDiameterPx = 180f,
+        )
+        assertEquals(420f, start.translationX, 0.5f)
+        assertEquals(1200f, start.translationY, 0.5f)
+        assertEquals(180f / 1020f, start.scaleX, 0.001f)
+        assertEquals(180f / 1600f, start.scaleY, 0.001f)
+        assertEquals(0f, start.alpha, 0.001f)
+
+        val end = computeMorphWindowGeometry(
+            morphFraction = 1f,
+            orbCenter = orb,
+            windowCenter = winCenter,
+            windowSize = winSize,
+            orbDiameterPx = 180f,
+            predictiveScale = 0.9f,
+            predictiveShiftX = -20f,
+            predictiveShiftY = 12f,
+            predictiveAlpha = 0.85f,
+        )
+        assertEquals(0.9f, end.scaleX, 0.001f)
+        assertEquals(0.9f, end.scaleY, 0.001f)
+        assertEquals(-20f, end.translationX, 0.001f)
+        assertEquals(12f, end.translationY, 0.001f)
+        assertEquals(0.85f, end.alpha, 0.001f)
+    }
+
+    @Test
+    fun `plugin registry respects disabled predicate and engine emits pendingReminder while hidden`() = runBlocking {
+        val disabledIds = mutableSetOf("demo_tool")
+        val registry = PluginRegistry(isDisabledPredicate = { it in disabledIds })
+        registry.register(
+            object : CampusPlugin {
+                override val id: String = "demo_tool"
+                override val name: String = "示例工具"
+                override val description: String = "测试插件禁用与激活门控"
+                override val parameterSchema: JsonObject = buildJsonObject { put("type", "object") }
+                override suspend fun execute(arguments: Map<String, JsonElement>): PluginResult {
+                    return PluginResult(success = true, textResult = "ok")
+                }
+
+                override fun toToolDefinition(): JsonObject = buildJsonObject { put("type", "function") }
+            },
+        )
+
+        assertFalse(registry.isPluginEnabled("demo_tool"))
+        assertEquals(0, registry.exportToolsDefinition().size)
+        val blocked = registry.dispatchToolCall("demo_tool", emptyMap())
+        assertFalse(blocked.success)
+
+        disabledIds.clear()
+        assertTrue(registry.isPluginEnabled("demo_tool"))
+        assertEquals(1, registry.exportToolsDefinition().size)
+        val allowed = registry.dispatchToolCall("demo_tool", emptyMap())
+        assertTrue(allowed.success)
+
+        val engine = AgentEngine(
+            llmClient = LlmClient(baseUrl = "https://api.deepseek.com", apiKey = "", model = "deepseek-chat"),
+            pluginRegistry = registry,
+            userProfileProvider = { UserProfile() },
+        )
+        engine.setWindowVisible(false)
+        engine.sendMessage("测试后台提醒")
+        assertNotNull(engine.pendingReminder.value)
+
+        engine.setWindowVisible(true)
+        assertNull(engine.pendingReminder.value)
+
+        engine.setWindowVisible(false)
+        engine.sendMessage("再次后台触发")
+        assertNotNull(engine.pendingReminder.value)
+        engine.consumePendingReminder()
+        assertNull(engine.pendingReminder.value)
+    }
+
+    @Test
+    fun `first launch splash choreography stages emblem reveal blink sparkle and title`() {
+        val start = computeSplashChoreography(-0.1f)
+        assertEquals(0.84f, start.emblemScale, 0.001f)
+        assertEquals(0f, start.zzuReveal, 0.001f)
+        assertEquals(0f, start.sparkleScale, 0.001f)
+        assertEquals(0f, start.blinkFraction, 0.001f)
+        assertEquals(0f, start.titleAlpha, 0.001f)
+
+        val drawing = computeSplashChoreography(0.28f)
+        assertEquals(1f, drawing.emblemScale, 0.001f)
+        assertTrue(drawing.zzuReveal in 0.4f..0.7f)
+        assertTrue(drawing.sparkleScale > 0f)
+        assertEquals(0f, drawing.blinkFraction, 0.001f)
+        assertEquals(0f, drawing.titleAlpha, 0.001f)
+
+        val blinkPeak = computeSplashChoreography(0.53f)
+        assertEquals(1f, blinkPeak.zzuReveal, 0.001f)
+        assertEquals(1f, blinkPeak.sparkleScale, 0.02f)
+        assertTrue(blinkPeak.blinkFraction > 0.95f)
+        assertTrue(blinkPeak.headBobDp < -5.0f)
+
+        val settled = computeSplashChoreography(1.2f)
+        assertEquals(1f, settled.emblemScale, 0.001f)
+        assertEquals(1f, settled.emblemAlpha, 0.001f)
+        assertEquals(1f, settled.zzuReveal, 0.001f)
+        assertEquals(1f, settled.sparkleScale, 0.001f)
+        assertEquals(0f, settled.blinkFraction, 0.001f)
+        assertEquals(0f, settled.headBobDp, 0.001f)
+        assertEquals(1f, settled.titleAlpha, 0.001f)
+        assertEquals(0f, settled.titleOffsetDp, 0.001f)
+    }
+}

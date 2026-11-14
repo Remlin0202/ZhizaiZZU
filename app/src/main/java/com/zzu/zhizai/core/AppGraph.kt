@@ -155,9 +155,11 @@ class AppGraph(private val context: Context) {
         UnifiedTimelineWidget.requestUpdate(context)
     }
 
-    // 插件注册中心
+    // 插件注册中心（接入用户在「智友插件中心」的实时开关状态）
     val pluginRegistry: PluginRegistry by lazy {
-        PluginRegistry().apply {
+        PluginRegistry(
+            isDisabledPredicate = { id -> id in prefsStore.uiPrefsFlow.value.disabledPluginIds },
+        ).apply {
             registerAll(
                 SchedulePlugin(
                     currentWeekProvider = { courseRepo.currentTeachingWeek() },

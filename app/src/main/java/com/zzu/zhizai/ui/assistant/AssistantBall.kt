@@ -1,52 +1,109 @@
 package com.zzu.zhizai.ui.assistant
 
+import android.os.SystemClock
 import android.util.Log
-import android.view.View
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import com.zzu.zhizai.ui.components.DockLayoutMode
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.rive.runtime.kotlin.RiveAnimationView
 import app.rive.runtime.kotlin.controllers.RiveFileController
 import app.rive.runtime.kotlin.core.Alignment as RiveAlignment
 import app.rive.runtime.kotlin.core.Direction
 import app.rive.runtime.kotlin.core.Fit
-import app.rive.runtime.kotlin.core.LinearAnimationInstance
 import app.rive.runtime.kotlin.core.Loop
 import app.rive.runtime.kotlin.core.PlayableInstance
 import com.zzu.zhizai.R
 import com.zzu.zhizai.core.AppGraph
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -63,19 +120,14 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * “灵犀”悬浮小球的情绪状态。
+ * “智友”悬浮小球的情绪状态。
  *
- * 与 Rive 文件里的动画名一一对应：
- * IDLE → idle（常驻循环，中性姿态）、LOOK_AROUND → lookAround、
+ * 与 `assistant_ball.riv` 线性动画一一对应：
+ * IDLE → idle（常驻循环，自带眨眼与中性姿态）、LOOK_AROUND → lookAround、
  * CLICK → click、THINKING_START → start_thinking、THINKING_LOOP → thinking（循环）。
  *
- * 为什么 IDLE 也必须有动画：Rive 渲染器在「没有任何动画实例」时会主动 `stopThread()`
- * 停掉渲染线程，TextureView 只剩上一帧缓冲，容易冻结成残缺画面（典型症状：圆盘还在、
- * 眼睛没了）。常驻的 idle 循环既能保证渲染线程持续出帧，也顺手把姿态按回中性帧。
- *
- * 为什么没有“退出动画”状态：美术没有为各段动画做退场过渡，所有表情播完 / 被打断
- * 都直接跳回 IDLE，由 idle 的第 0 帧（中性姿态）接住。这也意味着 idle 必须给
- * 每一个会被表情改动过的属性都打上关键帧，否则会残留上一个表情的值。
+ * 所有状态切入均走 180ms Cubic Mix 连续混音（见 [BallRiveController.playWithMix]），
+ * 旧动画保留参与叠加混合直至混音到达 1.0 后再移除，彻底消除跳帧与丢眼。
  */
 enum class BallMood {
     IDLE,
@@ -85,51 +137,28 @@ enum class BallMood {
     THINKING_LOOP,
 }
 
-/** Rive 文件内的 Artboard 名称（见 app/src/main/res/raw/assistant_ball.riv） */
+enum class OrbAvoidMode {
+    SMART_DOCK_BUDDY,
+    TOP_SAFE_DOCK,
+}
+
+internal data class OrbRestingPlacement(
+    val dockAtTop: Boolean,
+    val endMargin: Dp,
+    val bottomMargin: Dp,
+    val topMargin: Dp,
+    val restingScale: Float,
+    val retreatShiftX: Dp,
+    val restingAlpha: Float,
+)
+
 private const val ARTBOARD_NAME = "Artboard 1"
-
-/**
- * 用来「倒放复位」的动画。
- *
- * 逐帧核对过这个 .riv 的首末帧：
- * - lookAround / click 的末帧本身就是中性姿态，播完可以直接停；
- * - 只有 start_thinking 的末帧是「钩状眼 + 抬手」，而它的**首帧才是中性姿态**，
- *   并且它是唯一同时打了眼睛和抬手骨骼的动画，所以倒放它能把两者一起还原。
- *   （新资产可以直接跳 idle，这条路径只用于“表情被点击/思考打断”的过渡）
- */
 private const val HANDOFF_ANIM = "start_thinking"
-
-/**
- * 常驻待机动画（循环播放，每一帧都是中性姿态）。
- *
- * 美术侧约定，缺一不可：
- * 1. 首末帧一致，循环起来看不出接缝；
- * 2. **给所有会被表情改动的属性打关键帧**（至少眼睛骨骼 + 抬手骨骼），
- *    这样任何时刻切回 idle 都会立刻回到中性姿态，不再依赖"倒放复位"；
- * 3. 时长适中（1~4s）：太短会让眨眼/呼吸过于密集，太长则意味着两次 lookAround 之间
- *    的间隔被拉得很长——待机小表情是按“idle 走完一圈”的概率触发的，见 [LOOK_AROUND_PERCENT]。
- */
 private const val IDLE_ANIM = "idle"
-
-/** idle 每循环走完一圈，有多大概率插播一次 lookAround（百分比） */
-private const val LOOK_AROUND_PERCENT = 20
-
-/** 等一圈 idle 的上限：超过这个时间没收到循环事件，就退回定时随机，避免小球彻底不动 */
+private const val LOOK_AROUND_PERCENT = 24
 private const val IDLE_LOOP_TIMEOUT_MS = 30_000L
+internal const val RIVE_MIX_DURATION_MS = 180L
 
-/**
- * `click` 的摇晃包络（33 点，覆盖 2.5s 全片，间距 78ms）。
- *
- * 来源是实测而不是拍脑袋：把资产按秒 scrub 成每帧一圈，统计“两眼连线倾角”随时间的曲线
- * （`.riveprobe/sway_frames.mjs` → `sheet5_click.png` / `measure5.log`），
- * 减去静止基线、按峰值归一化到 ±1 后再等距重采样。
- *
- * 实测节奏：0.45s 头摆向一侧 → 0.85s 甩向另一侧 → 1.2s 再摆 → 1.5s 再甩 →
- * 2.05s 之后回到中性并保持。尾部那几个 0 就是这么来的，摇晃会自然收手，不会拖尾。
- *
- * 符号约定：**正值 = 与摆头同向（屏幕上向右）**，所以这里的数字是实测倾角取反后的结果——
- * 头往右摆时小球也往右偏，看起来才是被头带着晃，而不是反着顶。
- */
 private val CLICK_SWAY = floatArrayOf(
     0.000f, +0.156f, +0.347f, +0.481f, +0.637f, +0.852f,
     +0.979f, +0.888f, +0.448f, -0.166f, -0.586f, -0.656f,
@@ -139,13 +168,6 @@ private val CLICK_SWAY = floatArrayOf(
     +0.001f, +0.001f, 0.000f,
 )
 
-/**
- * `lookAround` 的摇晃包络（25 点，覆盖 4.0s 全片，间距 167ms）。
- *
- * 这段不是来回摆，而是“偏头看过去 → 停住 → 收回来”：0.5s 内偏到位，
- * 之后一直保持（包络走平在 +1），3.2s 起用 0.8s 收回中性。
- * 符号同上：头部朝右上偏，小球也朝右上偏（`axisDeg = 30`）。
- */
 private val LOOK_AROUND_SWAY = floatArrayOf(
     0.000f, +0.076f, +0.209f, +0.477f, +0.761f, +0.896f,
     +0.945f, +0.951f, +0.951f, +0.951f, +0.951f, +0.951f,
@@ -154,35 +176,13 @@ private val LOOK_AROUND_SWAY = floatArrayOf(
     0.000f,
 )
 
-/**
- * “摇头联动”参数：面部摆头时，整个小球跟着做低幅晃动。
- *
- * 为什么用位移而不是旋转：小球本体是一整块纯色圆，圆自己旋转在视觉上几乎看不出来
- * （只有眼睛会倾斜），而一点点位移立刻能读出“在摇”——这才是想要的活力感。
- *
- * 为什么用包络表而不是正弦：正弦假设“匀速来回”，可资产里 click 前 2s 摆得很急、
- * 最后 0.5s 已经不动了；lookAround 则是“偏头-保持-收回”。按正弦摇会和脸错拍
- * （表现就是“先剧烈抖两下、然后小球才开始摇头”），照实测曲线走才真正同频。
- */
 private data class SwaySpec(
-    /** 片段**播放**时长（毫秒），与包络的时间跨度一致；美术改时长后要重新采样包络 */
     val durationMs: Int,
-    /** 摇晃方向：0 = 水平；正值 = 逆时针向上抬（lookAround 的摆头平面是水平上抬 30°） */
     val axisDeg: Float,
-    /** 幅度，占小球尺寸的比例 */
     val amplitude: Float,
-    /** 归一化到 ±1 的位移包络，首尾必须为 0 */
     val curve: FloatArray,
-    /**
-     * 资产里这段动画的 `speed`。Rive 的 `speed` 会乘在播放速率上：
-     * `durationMs` 是**播放**时长，动画自身的时间轴长度 = `durationMs * speed`。
-     * `lookAround` 在资产里 speed = 0.8，所以 240 帧（4.0s 动画时间）实际要播 5.0s。
-     * 注意 `LinearAnimationInstance.getEffectiveDurationInSeconds()` **不含** speed 倍率，
-     * 交叉校验时要用 `durationMs * speed` 去比。
-     */
     val speed: Float = 1f,
 ) {
-    /** 线性插值取包络上 `progress`（0~1）处的值 */
     fun sample(progress: Float): Float {
         if (curve.size < 2) return 0f
         val p = progress.coerceIn(0f, 1f)
@@ -193,7 +193,6 @@ private data class SwaySpec(
     }
 }
 
-/** 各表情对应的摇晃参数（只有带“摆头”动作的两段表情才有） */
 private val SWAY_SPECS = mapOf(
     BallMood.CLICK to SwaySpec(
         durationMs = 2_500,
@@ -202,7 +201,6 @@ private val SWAY_SPECS = mapOf(
         curve = CLICK_SWAY,
     ),
     BallMood.LOOK_AROUND to SwaySpec(
-        // 240 帧 @60fps = 4.0s 动画时间，但资产里 speed = 0.8 ⇒ 实际播 5.0s
         durationMs = 5_000,
         axisDeg = 30f,
         amplitude = 0.06f,
@@ -211,67 +209,51 @@ private val SWAY_SPECS = mapOf(
     ),
 )
 
-/** 小球基准尺寸：固定不变，切换对话页时只做缩放，避免 TextureView 重建 Surface */
-private val BALL_SIZE = 92.dp
+/** 小球基准尺寸固定，所有状态/让位切换只做 scale 与 offset，避免 TextureView 重建 Surface */
+private val BALL_BASE_SIZE = 84.dp
 
 private const val TAG = "AssistantBall"
 
-/**
- * Rive 原生库加载结果。
- * 若某些设备/模拟器加载 so 失败，悬浮球降级为透明占位，避免整个 App 启动即崩溃。
- */
 object RiveRuntime {
     @Volatile
     var ready: Boolean = false
 }
 
+/** 180ms Cubic Ease-In-Out 动画混合曲线（Rive Mix 参数 0f..1f） */
+internal fun cubicEaseInOut(raw: Float): Float {
+    val t = raw.coerceIn(0f, 1f)
+    return if (t < 0.5f) {
+        4f * t * t * t
+    } else {
+        val inv = -2f * t + 2f
+        1f - (inv * inv * inv) / 2f
+    }
+}
+
 /**
- * 对 legacy [RiveAnimationView] 的极薄封装，只负责五件事：
- * 1. 绑定/解绑视图与停止事件监听；
- * 2. 播放指定线性动画（先清掉旧实例，避免多段动画叠加）；
- * 3. 把“动画自然播完”转换成挂起调用，方便上层用协程串起状态机；
- * 4. 用常驻 `idle` 循环承载“静置”状态（见 [toIdle]，**不要让 artboard 进入无动画状态**）；
- * 5. 维护“姿态是否脏”，在打断表情时用**倒放动画**做一次过渡复位。
+ * 基于 `LinearAnimationInstance.mix` 的无跳帧 Rive 控制器。
  *
- * 之所以用 legacy API 而不是 app.rive 包下的新 Compose API：新 API 只暴露状态机，
- * 没有线性动画的播放入口，而本项目的 5 段表情都是线性动画。
+ * 切换动作时不直接清空整个 Artboard，而是保留旧动画并把新动画追加到活跃列表末尾，
+ * 在 180ms 内按 Cubic 曲线将新动画权重从 0 推到 1，结束后再移除旧动画实例。
  */
 @Suppress("DEPRECATION")
 internal class BallRiveController {
 
     private var view: RiveAnimationView? = null
+    private var animScope: CoroutineScope? = null
+    private var activeMixJob: Job? = null
 
-    /** 当前正在等待“播完”回调的动画名，用于过滤掉 stop() 产生的陈旧事件（会被渲染线程读） */
     @Volatile
     private var awaitedName: String? = null
 
-    /**
-     * 姿态是否脏。
-     *
-     * Rive 的线性动画是「逐帧往 artboard 上写属性」的，stop() 只是移除动画实例，
-     * 不会把属性复位。因此循环动画停在中间帧时，抬手/睁眼这类属性会一直保留在界面上
-     * （典型症状：思考结束后“托手”动作留在原地、眼睛变成钩状看起来像没渲染）。
-     * 这里记录“姿态可能残留”，下一次播放前倒放动画复位。
-     *
-     * 注：现在正常的“回中性姿态”由常驻 idle 循环负责（见 [toIdle]），
-     * 这套倒放机构只在打断表情时做一次过渡，以及没有 idle 的旧资产里兜底。
-     */
     var poseDirty: Boolean = false
         private set
 
-    /** 用 CONFLATED 通道传递“播完”事件，避免陈旧事件堆积导致状态机提前推进 */
     private val stopChannel = Channel<String>(Channel.CONFLATED)
     private val stops = stopChannel.receiveAsFlow()
 
-    /**
-     * 循环动画“走完一圈”的事件流。
-     *
-     * 待机小表情靠它驱动：`idle` 每转完一圈就收到一次，上层据此掷 [LOOK_AROUND_PERCENT]
-     * 决定要不要插播 `lookAround`。用事件而不是定时器，节奏才能贴着美术给的 idle 时长。
-     */
     private val loopChannel = Channel<String>(Channel.CONFLATED)
 
-    /** 等下一圈循环结束；超时返回 null（例如资产被改成状态机，不会再收到循环事件） */
     suspend fun awaitLoopEnd(timeoutMs: Long): String? =
         withTimeoutOrNull(timeoutMs) { loopChannel.receive() }
 
@@ -292,7 +274,8 @@ internal class BallRiveController {
         }
     }
 
-    fun bind(riveView: RiveAnimationView) {
+    fun bind(riveView: RiveAnimationView, scope: CoroutineScope) {
+        animScope = scope
         if (view === riveView) return
         view?.let { runCatching { it.unregisterListener(listener) } }
         view = riveView
@@ -301,33 +284,25 @@ internal class BallRiveController {
     }
 
     fun release() {
+        activeMixJob?.cancel()
+        activeMixJob = null
         view?.let { runCatching { it.unregisterListener(listener) } }
         view = null
+        animScope = null
         awaitedName = null
     }
 
-    /** 是否已经把文件内的动画/状态机清单打印到日志（便于首次联调排查） */
     private var capabilitiesLogged = false
 
-    /**
-     * 最近一次 [play] 启动的动画片段时长（毫秒），读不到为 null。
-     *
-     * 摇晃联动要和面部摆头同节拍，而每段表情的时长是美术定的、随时会改，
-     * 所以不写死：`play()` 是同步的，返回时新实例已经进了 `controller.animations`，
-     * 直接从实例上读实际时长即可。
-     */
     var lastClipDurationMs: Long? = null
         private set
 
-    /**
-     * 播放一段动画；[loop] 传 [Loop.ONESHOT] 表示单次播放。
-     *
-     * 优先按“线性动画”播放；若 Rive 文件里没有同名动画（例如作者把表情做成了状态机的状态），
-     * 则退化为状态机输入驱动，保证在两种建模方式下都能出画面。
-     *
-     * @return true 表示确实启动了动画实例（`idle` 的可用性判断依赖它）
-     */
-    fun play(name: String, loop: Loop, direction: Direction = Direction.AUTO): Boolean {
+    fun playWithMix(
+        name: String,
+        loop: Loop,
+        direction: Direction = Direction.AUTO,
+        mixDurationMs: Long = RIVE_MIX_DURATION_MS,
+    ): Boolean {
         val riveView = view ?: return false
         val artboard = runCatching { riveView.controller.activeArtboard }.getOrNull()
         val animationNames = runCatching { artboard?.animationNames ?: emptyList() }
@@ -337,72 +312,101 @@ internal class BallRiveController {
 
         if (!capabilitiesLogged && artboard != null) {
             capabilitiesLogged = true
-            Log.i(
-                TAG,
-                "Rive 资源就绪 artboard=${artboard.name} " +
-                    "animations=$animationNames stateMachines=$stateMachineNames"
-            )
+            val clipMeta = animationNames.joinToString { animName ->
+                runCatching {
+                    val inst = artboard.animation(animName)
+                    "$animName(dur=${inst.duration},eff=${inst.effectiveDuration},fps=${inst.fps})"
+                }.getOrDefault(animName)
+            }
+            Log.i(TAG, "Rive 资源就绪 artboard=${artboard.name} animations=[$clipMeta] sm=$stateMachineNames")
         }
 
-        // 动画名大小写不敏感：美术可能导出成 "idle" / "Idle" / "IDLE"
         val resolvedName = animationNames.firstOrNull { it.equals(name, ignoreCase = true) }
 
         return runCatching {
             when {
                 artboard == null || resolvedName != null -> {
-                    riveView.stop() // 清掉旧实例，避免上一段动画继续叠加影响姿态
-                    riveView.play(resolvedName ?: name, loop = loop, direction = direction)
-                    // 顺带记下片段时长，供摇头联动对齐节拍（拿不到就保持 null，由调用方兜底）
+                    val targetName = resolvedName ?: name
+                    activeMixJob?.cancel()
+
+                    val previousNames = riveView.controller.animations
+                        .map { it.name }
+                        .distinct()
+                        .filterNot { it.equals(targetName, ignoreCase = true) }
+
+                    // 如果目标动画已经在队列里（如快速连点），仅重置同名实例，确保新实例排到队列尾端做混音覆盖
+                    if (riveView.controller.animations.any { it.name.equals(targetName, ignoreCase = true) }) {
+                        riveView.stop(targetName)
+                    }
+
+                    riveView.play(targetName, loop = loop, direction = direction)
+
+                    val newInstance = riveView.controller.animations
+                        .lastOrNull { it.name.equals(targetName, ignoreCase = true) }
+                        ?: riveView.controller.playingAnimations
+                            .lastOrNull { it.name.equals(targetName, ignoreCase = true) }
+
                     lastClipDurationMs = runCatching {
-                        riveView.controller.animations.firstOrNull()
-                            ?.let { it as LinearAnimationInstance }
-                            ?.effectiveDurationInSeconds
-                            ?.let { (it * 1_000f).toLong().coerceAtLeast(1L) }
+                        val inst = newInstance ?: artboard?.animation(targetName)
+                        val fullSeconds = inst?.let {
+                            if (it.duration > 0 && it.fps > 0) it.duration.toFloat() / it.fps.toFloat()
+                            else it.effectiveDurationInSeconds
+                        }
+                        fullSeconds?.let { (it * 1_000f).toLong().coerceAtLeast(1L) }
                     }.getOrNull()
+
+                    val scope = animScope
+                    if (newInstance != null && mixDurationMs > 0L && scope != null) {
+                        val initialMix = if (previousNames.isNotEmpty()) 0.02f else 0.14f
+                        newInstance.mix = initialMix
+                        activeMixJob = scope.launch {
+                            val startMs = SystemClock.uptimeMillis()
+                            while (true) {
+                                val elapsed = SystemClock.uptimeMillis() - startMs
+                                if (elapsed >= mixDurationMs) break
+                                val eased = cubicEaseInOut(elapsed.toFloat() / mixDurationMs.toFloat())
+                                newInstance.mix = (initialMix + (1f - initialMix) * eased).coerceIn(0f, 1f)
+                                delay(16L)
+                            }
+                            newInstance.mix = 1f
+                            previousNames.forEach { oldName ->
+                                runCatching { riveView.stop(oldName) }
+                            }
+                        }
+                    } else {
+                        newInstance?.mix = 1f
+                        previousNames.forEach { oldName ->
+                            runCatching { riveView.stop(oldName) }
+                        }
+                    }
                     true
                 }
 
                 stateMachineNames.isNotEmpty() -> {
                     val stateMachine = stateMachineNames.first()
-                    riveView.play(
-                        stateMachine,
-                        loop = Loop.LOOP,
-                        direction = Direction.AUTO,
-                        isStateMachine = true
-                    )
+                    riveView.play(stateMachine, loop = Loop.LOOP, direction = Direction.AUTO, isStateMachine = true)
                     riveView.fireState(stateMachine, name)
                     true
                 }
 
                 else -> {
-                    Log.w(TAG, "找不到动画 $name（文件内可用动画：$animationNames）")
+                    Log.w(TAG, "找不到动画 $name（可用：$animationNames）")
                     false
                 }
             }
-        }.onFailure { Log.w(TAG, "播放动画 $name 失败", it) }
+        }.onFailure { Log.w(TAG, "混音播放动画 $name 失败", it) }
             .getOrDefault(false)
     }
 
-    /**
-     * 强制停掉所有动画实例（**仅在没有 idle 动画的旧资产里兜底**）。
-     *
-     * 正常路径不要用它：停成“无动画”之后渲染线程会停摆，画面可能冻成残帧。
-     */
     fun stopAll() {
+        activeMixJob?.cancel()
+        activeMixJob = null
         awaitedName = null
         view?.let { runCatching { it.stop() } }
     }
 
-    /**
-     * 回到常驻 idle 循环（中性姿态）。
-     *
-     * 这是现在唯一“让小球安静下来”的方式：不让 Artboard 进入无动画状态，
-     * 既避免渲染线程停摆造成的残帧（眼睛消失），也顺手把上一段表情留下的姿态按回中性帧。
-     * 如果资产里还没有 idle 动画，退回旧逻辑（倒放复位 → 兜底重建），保证不崩。
-     */
-    suspend fun toIdle() {
-        // Compose 首帧时序：LaunchedEffect 可能早于 AndroidView 的 factory 绑定，
-        // 这里短暂等待一下，避免小球第一帧就错过 idle 起播（之后就再也没有机会了）。
+    /** 回到常驻 idle 循环：通过 180ms Cubic Mix 连续融入，不断开渲染线程 */
+    suspend fun toIdle(mixDurationMs: Long = RIVE_MIX_DURATION_MS) {
         if (view == null) {
             withTimeoutOrNull(1_000) {
                 while (view == null) delay(16)
@@ -410,36 +414,25 @@ internal class BallRiveController {
         }
         if (view == null) return
 
-        if (play(IDLE_ANIM, Loop.LOOP)) {
+        if (playWithMix(IDLE_ANIM, Loop.LOOP, mixDurationMs = mixDurationMs)) {
             poseDirty = false
             return
         }
-        Log.w(TAG, "资产里没有 $IDLE_ANIM 动画，退回 stopAll()：画面可能出现残帧")
-        if (poseDirty) settleIfDirty() else stopAll()
+        if (poseDirty) settleIfDirtyFallback() else stopAll()
     }
 
-    /**
-     * 把 Artboard 重建回文件里的默认姿态（**兜底手段**）。
-     *
-     * 注意：这不是首选方案。`RiveArtboardRenderer.advance()` 在没有任何动画播放时会主动
-     * `stopThread()` 停掉渲染线程，`reset()` 内部是 stop → 重新 selectArtboard → start，
-     * 之后往往只剩一帧能画出来；一旦这一帧没画成，TextureView 就冻在上一帧的残留姿态上。
-     * 所以正常路径一律用 [rewindToNeutral]（靠动画本身出帧），这里只在拿不到动画实例时兜底。
-     */
     fun resetToDefault() {
         val riveView = view ?: return
+        activeMixJob?.cancel()
         awaitedName = null
         while (stopChannel.tryReceive().isSuccess) { /* drain */ }
         runCatching {
             riveView.reset()
-            // reset() 内部是按「文件里的第一个 artboard」重建的，这里确保回到我们指定的画板
             if (riveView.controller.activeArtboard?.name != ARTBOARD_NAME) {
                 riveView.controller.selectArtboard(ARTBOARD_NAME)
             }
         }.onSuccess {
             poseDirty = false
-        }.onFailure {
-            Log.w(TAG, "重建 Artboard 复位姿态失败", it)
         }
     }
 
@@ -447,48 +440,19 @@ internal class BallRiveController {
         poseDirty = true
     }
 
-    /**
-     * 当前是否有动画实例正在播放（含循环动画）。
-     *
-     * rive-android 11.x 中 `controller.animations` 只包含「活跃」实例：
-     * oneshot 播完或被 stop() 后会立即从列表移除。
-     *
-     * 注意：引入常驻 idle 循环之后这里几乎恒为 true，不能再拿它判断“是否打断了表情”，
-     * 判断依据请用情绪状态（`mood != BallMood.IDLE`）。
-     */
     val hasActiveAnimation: Boolean
         get() = runCatching { view?.controller?.animations?.isNotEmpty() == true }
             .getOrDefault(false)
 
-    /**
-     * 把姿态“倒放”回中性帧。
-     *
-     * 思路：`start_thinking` 的首帧就是文件里的中性姿态，倒放它等价于把「抬手 + 钩状眼」
-     * 沿原关键帧退回去。因为是真正的动画在播，渲染线程全程在出帧，不会出现
-     * “复位了但没画出来”的冻屏问题。
-     *
-     * 实现要点（rive-android 11.x 语义，已逐字节码核对）：
-     * - `controller.animations` 只含活跃实例，oneshot 播完/stop() 后即刻移除，
-     *   所以**不能**指望找到之前播放过的旧实例（旧实现因此恒失败、恒退化为 reset() 冻帧）；
-     * - `play(name, BACKWARDS)` 对不在活跃列表中的新实例会自动 `time = endTime`，
-     *   即从末帧开始倒放，正是我们需要的行为；
-     * - play() 在主线程同步返回后新实例已进入活跃列表，此时再把时间拨到 35% 处，
-     *   跳过该动画后半段「抬手静止」区间，视觉效果是手直接利落放下、眼睛复原。
-     *
-     * @return true 表示倒放完成，姿态已回到中性帧
-     */
-    suspend fun rewindToNeutral(timeoutMs: Long = 1_200L): Boolean {
+    private suspend fun rewindToNeutral(timeoutMs: Long = 1_200L): Boolean {
         val riveView = view ?: return false
-        // 先清空等待目标，让 play() 内部 stop() 产生的陈旧 stop 事件被过滤掉
         awaitedName = null
-        play(HANDOFF_ANIM, Loop.ONESHOT, Direction.BACKWARDS)
-        // play() 同步返回后，新实例已在活跃列表中；把时间从末尾拨到 35% 处再倒放。
-        // 最多有一帧按 endTime 渲染，而那一帧本就是当前冻结的残帧姿态，视觉无跳变。
+        playWithMix(HANDOFF_ANIM, Loop.ONESHOT, Direction.BACKWARDS, mixDurationMs = 0L)
         runCatching {
             val instance = riveView.controller.animations.firstOrNull { it.name == HANDOFF_ANIM }
             val end = instance?.endTime ?: 0f
             if (instance != null && end > 0f) instance.time(end * 0.35f)
-        }.onFailure { Log.w(TAG, "调整倒放起点失败", it) }
+        }
         while (stopChannel.tryReceive().isSuccess) { /* drain */ }
         awaitedName = HANDOFF_ANIM
         var completed = false
@@ -500,51 +464,29 @@ internal class BallRiveController {
         return completed
     }
 
-    /** 姿态残留时还原到中性帧；还原不了才退回到重建 Artboard */
-    suspend fun settleIfDirty() {
+    private suspend fun settleIfDirtyFallback() {
         if (!poseDirty) return
         val rewound = runCatching { rewindToNeutral() }.getOrDefault(false)
         if (!rewound) resetToDefault()
         poseDirty = false
     }
 
-    /**
-     * 播放一段单次动画并挂起等待它播完（或超时）。
-     * 用于“start_thinking 播完 → 切到 thinking 循环”这类串行编排。
-     *
-     * @return true 表示自然播完；false 表示超时或被取消
-     */
     suspend fun playAndWait(
         name: String,
         loop: Loop,
         timeoutMs: Long,
         direction: Direction = Direction.AUTO,
     ): Boolean {
-        // 先清空等待目标，让 play() 内部 stop() 产生的陈旧 stop 事件被过滤掉
         awaitedName = null
-        play(name, loop, direction)
+        playWithMix(name, loop, direction)
         return awaitPlayEnd(name, timeoutMs)
     }
 
-    /**
-     * 起播一段动画，并清空“等待播完”的目标（等价于 [playAndWait] 的前半段）。
-     *
-     * 给“先起播、读时长、再 [awaitPlayEnd]”的调用方用（摇头联动就是这种用法）：
-     * 先把 [awaitedName] 置空，才能过滤掉 play() 内部 stop() 产生的陈旧 stop 事件。
-     */
     fun start(name: String, loop: Loop, direction: Direction = Direction.AUTO): Boolean {
         awaitedName = null
-        return play(name, loop, direction)
+        return playWithMix(name, loop, direction)
     }
 
-    /**
-     * 等当前正在播的 [name] 自然播完（**不重新起播**）。
-     *
-     * 从 [playAndWait] 里拆出来是为了“边播边干别的”：摇头联动需要先把动画起播、
-     * 读到片段时长、起一个摇摆协程，然后才在这里挂起收尾。
-     *
-     * @return true 表示自然播完；false 表示超时或被取消（姿态会停在中间帧，标记为脏）
-     */
     suspend fun awaitPlayEnd(name: String, timeoutMs: Long): Boolean {
         while (stopChannel.tryReceive().isSuccess) { /* drain */ }
         awaitedName = name
@@ -552,22 +494,12 @@ internal class BallRiveController {
         try {
             completed = withTimeoutOrNull(timeoutMs) { stops.first() } != null
         } finally {
-            // 超时或协程被取消（状态被更高优先级打断）时，动画实例还在半路，姿态一定残留
             if (!completed) poseDirty = true
         }
         return completed
     }
 }
 
-/**
- * 驱动一次摇晃：让进度在包络的时间跨度内从 0 线性走到 1。
- *
- * 用线性缓动而不是弹簧/缓出：位移波形本身已经是实测包络（见 [SWAY_SPECS]），
- * 节拍必须严格贴着动画片段走，任何额外的缓动都会让摇摆和摆头错位。
- *
- * @param spec 摇摆参数，`durationMs` 就是包络的时间跨度
- * @param actualClipMs 运行时读到的片段时长，仅用于发现“资产改了时长但包络没重采样”
- */
 private suspend fun driveSway(
     progress: Animatable<Float, AnimationVector1D>,
     spec: SwaySpec,
@@ -577,8 +509,7 @@ private suspend fun driveSway(
     if (actualClipMs != null && abs(actualClipMs - expectedClipMs) > expectedClipMs * 0.15f) {
         Log.w(
             TAG,
-            "动画实测 ${actualClipMs}ms、包络基准 ${expectedClipMs.toLong()}ms（播放 ${spec.durationMs}ms × speed ${spec.speed}）" +
-                "相差超过 15%，节拍会错位——请重跑 .riveprobe/sway_frames.mjs 采样 CLICK_SWAY / LOOK_AROUND_SWAY",
+            "动画实测 ${actualClipMs}ms、包络基准 ${expectedClipMs.toLong()}ms 相差超过 15%",
         )
     }
     progress.snapTo(0f)
@@ -588,98 +519,398 @@ private suspend fun driveSway(
     )
 }
 
+internal fun computeOrbPlacement(
+    morphOpen: Boolean,
+    avoidMode: OrbAvoidMode,
+    dockLayout: DockLayoutMode,
+    dockWidthDp: Dp,
+    containerWidthDp: Dp = 411.dp,
+    isListScrolling: Boolean,
+    inSubpage: Boolean,
+): OrbRestingPlacement = when {
+    avoidMode == OrbAvoidMode.TOP_SAFE_DOCK -> OrbRestingPlacement(
+        dockAtTop = true,
+        endMargin = 12.dp,
+        bottomMargin = 0.dp,
+        topMargin = 4.dp,
+        restingScale = 0.68f,
+        retreatShiftX = 0.dp,
+        restingAlpha = 1f,
+    )
+    isListScrolling && !morphOpen && dockLayout == DockLayoutMode.RIGHT_VERTICAL -> OrbRestingPlacement(
+        dockAtTop = false,
+        endMargin = 10.dp,
+        bottomMargin = 8.dp,
+        topMargin = 0.dp,
+        restingScale = 0.66f,
+        retreatShiftX = 24.dp,
+        restingAlpha = 0.78f,
+    )
+    isListScrolling && !morphOpen -> OrbRestingPlacement(
+        dockAtTop = false,
+        endMargin = 12.dp,
+        bottomMargin = 148.dp,
+        topMargin = 0.dp,
+        restingScale = 0.66f,
+        retreatShiftX = 24.dp,
+        restingAlpha = 0.78f,
+    )
+    inSubpage -> OrbRestingPlacement(
+        dockAtTop = false,
+        endMargin = 10.dp,
+        bottomMargin = 0.dp,
+        topMargin = 0.dp,
+        restingScale = 0.68f,
+        retreatShiftX = 0.dp,
+        restingAlpha = 1f,
+    )
+    dockLayout == DockLayoutMode.BOTTOM_RIGHT -> OrbRestingPlacement(
+        dockAtTop = false,
+        endMargin = (dockWidthDp + 20.dp).coerceAtLeast(220.dp),
+        bottomMargin = 0.dp,
+        topMargin = 0.dp,
+        restingScale = 0.68f,
+        retreatShiftX = 0.dp,
+        restingAlpha = 1f,
+    )
+    dockLayout == DockLayoutMode.RIGHT_VERTICAL -> OrbRestingPlacement(
+        dockAtTop = false,
+        endMargin = 10.dp,
+        bottomMargin = 4.dp,
+        topMargin = 0.dp,
+        restingScale = 0.68f,
+        retreatShiftX = 0.dp,
+        restingAlpha = 1f,
+    )
+    dockLayout == DockLayoutMode.LEFT_VERTICAL -> OrbRestingPlacement(
+        dockAtTop = false,
+        endMargin = 10.dp,
+        bottomMargin = 0.dp,
+        topMargin = 0.dp,
+        restingScale = 0.68f,
+        retreatShiftX = 0.dp,
+        restingAlpha = 1f,
+    )
+    else -> {
+        // BOTTOM_CENTER 胶囊向右让出 62dp 伴侣槽；若窄屏下右隙仍不足，轻柔抬到胶囊右上方
+        val rightEdgeGap = 62.dp + ((containerWidthDp - 76.dp - dockWidthDp) / 2f).coerceAtLeast(0.dp)
+        val liftAboveBottomDock = dockWidthDp > 0.dp && rightEdgeGap < 82.dp
+        OrbRestingPlacement(
+            dockAtTop = false,
+            endMargin = 10.dp,
+            bottomMargin = if (liftAboveBottomDock) 68.dp else 0.dp,
+            topMargin = 0.dp,
+            restingScale = 0.68f,
+            retreatShiftX = 0.dp,
+            restingAlpha = 1f,
+        )
+    }
+}
+
+/** 保留既有安全间隙工具函数以兼容单元测试及拖拽边界计算 */
+internal fun computeBallBottomGap(
+    chatOverlayOpen: Boolean,
+    inChatTab: Boolean,
+    imeVisible: Boolean,
+): Dp = when {
+    chatOverlayOpen -> 128.dp
+    inChatTab && imeVisible -> 128.dp
+    inChatTab -> 200.dp
+    else -> 92.dp
+}
+
+internal fun computeBallScale(
+    chatOverlayOpen: Boolean,
+    inChatTab: Boolean,
+): Float = if (chatOverlayOpen || inChatTab) 0.72f else 1f
+
+internal fun clampedDragOffset(
+    offset: Offset,
+    maxDragX: Float,
+    maxDragY: Float,
+): Offset = Offset(
+    x = offset.x.coerceIn(maxDragX.coerceAtMost(0f), 0f),
+    y = offset.y.coerceIn(maxDragY.coerceAtMost(0f), 0f),
+)
+
+internal fun snapHorizontalEdgeOffset(
+    offset: Offset,
+    maxDragX: Float,
+    maxDragY: Float,
+): Offset {
+    val clamped = clampedDragOffset(offset, maxDragX, maxDragY)
+    val snappedX = if (maxDragX < 0f && clamped.x < maxDragX * 0.5f) maxDragX else 0f
+    return clamped.copy(x = snappedX)
+}
+
+internal fun sampleSwayOffsetRatio(mood: BallMood, progress: Float): Offset {
+    val spec = SWAY_SPECS[mood] ?: return Offset.Zero
+    if (progress <= 0f || progress >= 1f) return Offset.Zero
+    val amp = spec.amplitude * spec.sample(progress)
+    val rad = spec.axisDeg * PI.toFloat() / 180f
+    return Offset(
+        x = amp * cos(rad),
+        y = -amp * sin(rad),
+    )
+}
+
 /**
- * 右下角悬浮的“灵犀”小球。
+ * 轻量同源低饱和“智友”头像，供 3/4 悬浮窗标题栏或消息头展示，严格遵循壁纸 Material You 色板。
+ */
+@Composable
+fun ZhiyouMiniAvatar(
+    size: Dp = 28.dp,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val bodyHi = remember(scheme.primary, scheme.surface) { lerp(scheme.primary, scheme.surface, 0.25f) }
+    val bodyLo = remember(scheme.primary) { lerp(scheme.primary, Color(0xFF14181F), 0.32f) }
+    val visorColor = remember(scheme.primary) { lerp(scheme.primary, Color(0xFF0E131B), 0.74f) }
+
+    Canvas(modifier = modifier.size(size)) {
+        val c = Offset(this.size.width / 2f, this.size.height / 2f)
+        val r = this.size.minDimension * 0.44f
+        drawCircle(color = scheme.primaryContainer.copy(alpha = 0.85f), radius = this.size.minDimension * 0.5f, center = c)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(bodyHi, scheme.primary, bodyLo),
+                center = Offset(c.x - r * 0.25f, c.y - r * 0.25f),
+                radius = r * 1.4f,
+            ),
+            radius = r,
+            center = c,
+        )
+        drawRoundRect(
+            color = visorColor.copy(alpha = 0.90f),
+            topLeft = Offset(c.x - r * 0.64f, c.y - r * 0.36f),
+            size = Size(r * 1.28f, r * 0.74f),
+            cornerRadius = CornerRadius(r * 0.37f, r * 0.37f),
+        )
+        val eyeW = r * 0.20f
+        val eyeH = r * 0.28f
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(c.x - r * 0.28f - eyeW / 2f, c.y - r * 0.04f - eyeH / 2f),
+            size = Size(eyeW, eyeH),
+            cornerRadius = CornerRadius(eyeW / 2f, eyeW / 2f),
+        )
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(c.x + r * 0.28f - eyeW / 2f, c.y - r * 0.04f - eyeH / 2f),
+            size = Size(eyeW, eyeH),
+            cornerRadius = CornerRadius(eyeW / 2f, eyeW / 2f),
+        )
+    }
+}
+
+/**
+ * 自动避让与壁纸同源配色的「智友」伴侣球。
  *
- * 交互约定：
- * - 静置时始终播常驻 `idle` 循环；idle 每转完一圈有 20% 概率插播一次 `lookAround`，播完回 idle；
- * - 点击播放 click 并回调 [onTap]（由宿主决定打开对话页还是引导配置 API Key）；
- * - AI 思考时先播 start_thinking，播完切 thinking 循环；思考结束**直接跳回 idle**（资产没有退场动画）；
- * - 可拖拽，但只允许在屏幕内、底栏上方活动；对话页展开时固定悬浮在输入区上方。
+ * - 支持壁纸 Material You 同源低饱和护盾衬底与渐变光环；
+ * - 支持 Dock 同排停靠（居中靠右 / 单手Dock左侧）、滚动时智能贴边隐退、以及右上角固定停靠；
+ * - 内置 180ms Cubic Mix 无跳帧动画过渡；
+ * - 后台执行期间展示进度圈，任务完成且浮窗未打开时在球旁弹出可点击结果提醒胶囊。
  */
 @Suppress("DEPRECATION")
 @Composable
 fun AssistantBallOverlay(
     appGraph: AppGraph,
     chatOpen: Boolean,
+    dockLayout: DockLayoutMode,
+    dockWidthPx: Int,
+    avoidMode: OrbAvoidMode,
+    isListScrolling: Boolean,
+    inSubpage: Boolean,
+    pendingReminder: String?,
     containerSize: IntSize,
     modifier: Modifier = Modifier,
+    onOrbCenterInWindow: (Offset) -> Unit = {},
+    onReminderTap: () -> Unit = {},
     onTap: () -> Unit,
 ) {
     val controller = remember { BallRiveController() }
+    val coroutineScope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
     val isThinking by appGraph.agentEngine.isThinking.collectAsStateWithLifecycle()
+    val agentStatus by appGraph.agentEngine.statusText.collectAsStateWithLifecycle()
 
     var mood by remember { mutableStateOf(BallMood.IDLE) }
-    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    var clickNonce by remember { mutableIntStateOf(0) }
+    var resumeNonce by remember { mutableIntStateOf(0) }
+    val dragOffset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     var appeared by remember { mutableStateOf(false) }
 
-    // 摇头联动：这里只存“进度”（0→1），真正的位移在绘制阶段按正弦算（见下方 graphicsLayer），
-    // 这样每帧只触发重绘、不触发重组，120Hz 上也不掉帧。
     val swayPhase = remember { Animatable(0f, Float.VectorConverter) }
 
-    // 小球基准尺寸固定，切换对话页时只做缩放而不是改尺寸：
-    // TextureView 尺寸变化会重建 Surface，若此时没有动画在播，容易出现空白/残缺帧（“眼睛渲染失败”）。
-    val ballScale by animateFloatAsState(
-        targetValue = if (chatOpen) 0.72f else 1f,
-        animationSpec = tween(260, easing = FastOutSlowInEasing),
-        label = "ballScale"
+    val ambientTransition = rememberInfiniteTransition(label = "ballAmbient")
+    val ambientAngle by ambientTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 2f * PI.toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3_400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "ambientAngle",
     )
-    val bottomGap by animateDpAsState(
-        targetValue = if (chatOpen) 150.dp else 92.dp,
-        animationSpec = tween(260, easing = FastOutSlowInEasing),
-        label = "ballBottomGap"
+    val orbitAngle by ambientTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_300, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "orbitAngle",
+    )
+    val haloPulse by ambientTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "haloPulse",
+    )
+    val calmWeight by animateFloatAsState(
+        targetValue = if (mood == BallMood.CLICK || mood == BallMood.LOOK_AROUND) 0.18f else 1f,
+        animationSpec = tween(220),
+        label = "calmWeight",
+    )
+    val pressSquishX = remember { Animatable(1f) }
+    val pressSquishY = remember { Animatable(1f) }
+    val hopOffsetDp = remember { Animatable(0f) }
+    val dragLeanDeg = remember { Animatable(0f) }
+    val clickRipple = remember { Animatable(0f) }
+    var wasThinking by remember { mutableStateOf(false) }
+
+    val dockWidthDp = with(density) { dockWidthPx.toDp() }
+    val containerWidthDp = if (containerSize.width > 0) {
+        with(density) { containerSize.width.toDp() }
+    } else {
+        411.dp
+    }
+    val placement = computeOrbPlacement(
+        morphOpen = chatOpen,
+        avoidMode = avoidMode,
+        dockLayout = dockLayout,
+        dockWidthDp = dockWidthDp,
+        containerWidthDp = containerWidthDp,
+        isListScrolling = isListScrolling,
+        inSubpage = inSubpage,
+    )
+
+    val animatedEndMargin by animateDpAsState(
+        targetValue = placement.endMargin,
+        animationSpec = tween(280, easing = FastOutSlowInEasing),
+        label = "orbEndMargin",
+    )
+    val animatedBottomMargin by animateDpAsState(
+        targetValue = placement.bottomMargin,
+        animationSpec = tween(280, easing = FastOutSlowInEasing),
+        label = "orbBottomMargin",
+    )
+    val animatedTopMargin by animateDpAsState(
+        targetValue = placement.topMargin,
+        animationSpec = tween(280, easing = FastOutSlowInEasing),
+        label = "orbTopMargin",
+    )
+    val animatedRetreatShiftX by animateDpAsState(
+        targetValue = placement.retreatShiftX,
+        animationSpec = tween(280, easing = FastOutSlowInEasing),
+        label = "orbRetreatX",
+    )
+    val animatedRestingScale by animateFloatAsState(
+        targetValue = if (chatOpen) 0.42f else placement.restingScale,
+        animationSpec = tween(240, easing = FastOutSlowInEasing),
+        label = "orbScale",
+    )
+    val animatedRestingAlpha by animateFloatAsState(
+        targetValue = if (chatOpen) 0f else placement.restingAlpha,
+        animationSpec = tween(190, easing = FastOutSlowInEasing),
+        label = "orbAlpha",
     )
     val appearScale by animateFloatAsState(
         targetValue = if (appeared) 1f else 0f,
         animationSpec = tween(320, easing = FastOutSlowInEasing),
-        label = "ballAppear"
+        label = "ballAppear",
     )
 
-    // 入场动画
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> resumeNonce++
+                Lifecycle.Event.ON_STOP -> controller.markPoseDirty()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(Unit) {
-        delay(120)
+        delay(100)
         appeared = true
     }
 
-    // 对话页展开时，把拖拽偏移平滑收回，避免小球被“拖丢”在屏幕角落
-    LaunchedEffect(chatOpen) {
-        if (chatOpen) dragOffset = Offset.Zero
-    }
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val statusTopPx = WindowInsets.statusBars.getTop(density)
+    val ballSizePx = with(density) { BALL_BASE_SIZE.toPx() }
+    val maxDragX = -(containerSize.width - ballSizePx - with(density) { 24.dp.toPx() }).coerceAtLeast(0f)
+    val maxDragY = -(containerSize.height - ballSizePx - navBottomPx - statusTopPx - with(density) { 40.dp.toPx() }).coerceAtLeast(0f)
 
-    // 智能体思考状态 → 小球情绪
-    LaunchedEffect(isThinking) {
-        if (isThinking) {
-            // 只有打断了一段正在播的表情才需要打脏；从 IDLE 进来时姿态本来就是中性帧，
-            // 不用额外复位（否则首次思考会白白触发一次重建 Artboard）
-            if (mood != BallMood.IDLE) controller.markPoseDirty()
-            mood = BallMood.THINKING_START
-        } else if (mood == BallMood.THINKING_START || mood == BallMood.THINKING_LOOP) {
-            // 资产里没有思考的退场动画，所以直接跳回 idle：idle 第 0 帧就是中性姿态。
-            // 仍先打脏标记——万一 idle 缺关键帧、或走的是没有 idle 的旧资产，兜底路径还能倒放复位。
-            controller.markPoseDirty()
-            mood = BallMood.IDLE
+    // 停靠模式或列表滚动切换时，自动弹性回位，不阻塞控件
+    LaunchedEffect(dockLayout, avoidMode, isListScrolling, chatOpen, inSubpage) {
+        if (dragOffset.value != Offset.Zero) {
+            dragOffset.animateTo(
+                targetValue = Offset.Zero,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
         }
     }
 
-    // 情绪 → Rive 播放指令
-    LaunchedEffect(mood) {
+    LaunchedEffect(isThinking) {
+        if (isThinking) {
+            wasThinking = true
+            mood = BallMood.THINKING_START
+        } else {
+            if (wasThinking) {
+                wasThinking = false
+                launch {
+                    clickRipple.snapTo(0f)
+                    clickRipple.animateTo(1f, tween(480, easing = FastOutSlowInEasing))
+                    clickRipple.snapTo(0f)
+                }
+                launch {
+                    hopOffsetDp.animateTo(-7f, tween(110, easing = FastOutSlowInEasing))
+                    hopOffsetDp.animateTo(
+                        0f,
+                        spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
+                    )
+                }
+            }
+            if (mood == BallMood.THINKING_START || mood == BallMood.THINKING_LOOP) {
+                mood = BallMood.IDLE
+            }
+        }
+    }
+
+    LaunchedEffect(mood, clickNonce, resumeNonce) {
         when (mood) {
             BallMood.IDLE -> {
-                // 常驻 idle 循环：⚠ 不要改回 stopAll()。
-                // 停成“无动画”会让渲染线程停摆，画面冻结在残缺帧上（典型症状：眼睛消失），
-                // 而 idle 循环既能持续出帧，也把姿态按回中性帧。
                 controller.toIdle()
-
-                // 待机小表情：idle 每走完一圈，按 LOOK_AROUND_PERCENT 的概率插播一次 lookAround，
-                // 播完回 IDLE 继续循环；没抽中就什么都不做，让 idle 自己接着转。
                 while (true) {
                     if (controller.awaitLoopEnd(IDLE_LOOP_TIMEOUT_MS) == null) {
-                        // 收不到循环事件（状态机化 / idle 时长异常）：退回定时随机，别让小球彻底不动
                         delay(Random.nextLong(6_000L, 14_000L))
                     }
-                    // 用 StateFlow 的当前值而不是 composition 时捕获的局部变量，避免读到过期状态
                     if (mood != BallMood.IDLE || appGraph.agentEngine.isThinking.value) {
                         return@LaunchedEffect
                     }
@@ -691,9 +922,6 @@ fun AssistantBallOverlay(
             }
 
             BallMood.LOOK_AROUND -> {
-                // 若姿态残留（例如刚被打断的思考循环），先用倒放把抬手/钩状眼还原
-                controller.settleIfDirty()
-                // 先起播，才能从实例上读到片段时长（只用于核对包络是否过期）；随后起摇摆协程
                 controller.start("lookAround", Loop.ONESHOT)
                 val swayJob = SWAY_SPECS[BallMood.LOOK_AROUND]?.let { spec ->
                     launch { driveSway(swayPhase, spec, controller.lastClipDurationMs) }
@@ -701,11 +929,16 @@ fun AssistantBallOverlay(
                 controller.awaitPlayEnd("lookAround", 8_000)
                 swayJob?.cancelAndJoin()
                 swayPhase.snapTo(0f)
-                if (mood == BallMood.LOOK_AROUND) mood = BallMood.IDLE
+                if (mood == BallMood.LOOK_AROUND) {
+                    mood = if (appGraph.agentEngine.isThinking.value) {
+                        BallMood.THINKING_LOOP
+                    } else {
+                        BallMood.IDLE
+                    }
+                }
             }
 
             BallMood.CLICK -> {
-                controller.settleIfDirty()
                 controller.start("click", Loop.ONESHOT)
                 val swayJob = SWAY_SPECS[BallMood.CLICK]?.let { spec ->
                     launch { driveSway(swayPhase, spec, controller.lastClipDurationMs) }
@@ -713,129 +946,469 @@ fun AssistantBallOverlay(
                 controller.awaitPlayEnd("click", 5_000)
                 swayJob?.cancelAndJoin()
                 swayPhase.snapTo(0f)
-                if (mood == BallMood.CLICK) mood = BallMood.IDLE
+                if (mood == BallMood.CLICK) {
+                    mood = if (appGraph.agentEngine.isThinking.value) {
+                        BallMood.THINKING_LOOP
+                    } else {
+                        BallMood.IDLE
+                    }
+                }
             }
 
             BallMood.THINKING_START -> {
-                // 这里不复位：start_thinking 的末帧就是要衔接 thinking 循环的姿态
-                controller.settleIfDirty()
                 controller.playAndWait("start_thinking", Loop.ONESHOT, 2_500)
                 if (mood == BallMood.THINKING_START) mood = BallMood.THINKING_LOOP
             }
 
             BallMood.THINKING_LOOP -> {
-                controller.play("thinking", Loop.LOOP)
-                // 循环被打断时姿态一定停在中间帧，但打脏标记由 isThinking 监听负责，
-                // 这里不再重复置脏，避免和下一个情绪的 settleIfDirty() 抢先后
+                controller.playWithMix("thinking", Loop.LOOP)
                 awaitCancellation()
             }
         }
     }
 
-    val ballSizePx = with(density) { BALL_SIZE.toPx() }
-    val edgePx = with(density) { 16.dp.toPx() }
-    val bottomGapPx = with(density) { bottomGap.toPx() }
-    val maxDragX = -(containerSize.width - ballSizePx - edgePx).coerceAtLeast(0f)
-    val maxDragY = -(containerSize.height - ballSizePx - bottomGapPx - edgePx).coerceAtLeast(0f)
+    // 气泡优先级：后台任务完成提醒 > 思考中进度状态
+    val showReminderPill = !pendingReminder.isNullOrBlank() && !chatOpen && appeared
+    val bubbleText = when {
+        showReminderPill -> pendingReminder
+        isThinking && !chatOpen && agentStatus.isNotBlank() -> agentStatus
+        else -> null
+    }
 
-    Box(
-        modifier = modifier
-            .navigationBarsPadding()
-            .padding(end = 12.dp, bottom = bottomGap)
-            .offset { IntOffset(dragOffset.x.roundToInt(), dragOffset.y.roundToInt()) }
-            .size(BALL_SIZE)
-            .graphicsLayer {
-                val scale = appearScale * ballScale
-                scaleX = scale
-                scaleY = scale
-                alpha = appearScale
-                // 摇头联动：小球跟着面部摆头做同频位移（幅度见 SWAY_SPECS，约 6% 球径）。
-                // 进度在这里读 Animatable 的当前值——绘制期读取只触发重绘，不触发重组。
-                val spec = SWAY_SPECS[mood]
-                val p = swayPhase.value
-                if (spec != null && p > 0f && p < 1f) {
-                    // 用实测包络而不是正弦：摆头的快慢在片段里并不均匀
-                    val amp = ballSizePx * spec.amplitude * spec.sample(p)
-                    val rad = spec.axisDeg * PI.toFloat() / 180f
-                    translationX = amp * cos(rad)
-                    translationY = -amp * sin(rad) // Compose 的 Y 轴朝下，逆时针向上取负
-                }
-                // 以右下角为缩放原点，切到对话页时向角落收拢而不是整体位移
-                transformOrigin = TransformOrigin(1f, 1f)
-            }
-    ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { context ->
-                if (!RiveRuntime.ready) {
-                    // 原生库不可用时降级为透明占位，点击/拖拽仍可用。
-                    // 打日志是必须的：否则“球不见了”会静默发生，只能靠猜（2026-11-14 踩过一次）。
-                    Log.w(TAG, "RiveRuntime 未就绪（ZhizaiApplication 里没调 Rive.init？），悬浮球降级为透明占位")
-                    View(context)
-                } else {
-                    RiveAnimationView(context).apply {
-                        val loaded = runCatching {
-                            setRiveResource(
-                                resId = R.raw.assistant_ball,
-                                artboardName = ARTBOARD_NAME,
-                                animationName = null,
-                                stateMachineName = null,
-                                autoplay = false,
-                                fit = Fit.CONTAIN,
-                                alignment = RiveAlignment.CENTER,
-                            )
-                        }.onFailure { Log.w(TAG, "按名称加载 Artboard 失败，回退到默认画板", it) }.isSuccess
+    val insetModifier = if (placement.dockAtTop) {
+        Modifier
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(top = animatedTopMargin, end = animatedEndMargin)
+    } else {
+        Modifier
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+            .padding(end = animatedEndMargin, bottom = animatedBottomMargin)
+    }
 
-                        if (!loaded) {
-                            runCatching {
-                                setRiveResource(resId = R.raw.assistant_ball, autoplay = false)
-                            }.onFailure { Log.e(TAG, "加载 Rive 资源失败", it) }
-                        }
-                        controller.bind(this)
-                    }
-                }
-            },
-            onRelease = { controller.release() }
-        )
-
-        // 手势层：盖在 Rive 的 TextureView 之上，避免视图层吞掉触摸事件
+    Box(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
-                .matchParentSize()
-                .pointerInput(chatOpen, maxDragX, maxDragY) {
-                    if (chatOpen) return@pointerInput
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        var dragged = false
-                        var travelled = Offset.Zero
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            val delta = change.position - change.previousPosition
-                            if (!dragged) {
-                                travelled += delta
-                                if (travelled.getDistance() > viewConfiguration.touchSlop) dragged = true
-                            }
-                            if (dragged) {
-                                change.consume()
-                                dragOffset = Offset(
-                                    (dragOffset.x + delta.x).coerceIn(maxDragX, 0f),
-                                    (dragOffset.y + delta.y).coerceIn(maxDragY, 0f)
-                                )
-                            }
+                .align(if (placement.dockAtTop) Alignment.TopEnd else Alignment.BottomEnd)
+                .then(insetModifier)
+                .offset {
+                    IntOffset(
+                        (dragOffset.value.x + animatedRetreatShiftX.toPx()).roundToInt(),
+                        dragOffset.value.y.roundToInt(),
+                    )
+                },
+        ) {
+        // 提醒 / 思考状态气泡：位于球体左侧，不推挤锚点布局
+        Box(
+            modifier = Modifier.layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                val gapPx = 6.dp.roundToPx()
+                val ballPx = ballSizePx.roundToInt()
+                layout(0, 0) {
+                    val x = -placeable.width - gapPx + (ballPx * 0.14f).roundToInt()
+                    val y = (ballPx - placeable.height) / 2
+                    placeable.placeRelative(x, y)
+                }
+            }
+        ) {
+            AnimatedVisibility(
+                visible = bubbleText != null && appeared && !chatOpen,
+                enter = fadeIn(tween(200)) + scaleIn(
+                    tween(220),
+                    initialScale = 0.88f,
+                    transformOrigin = TransformOrigin(1f, 0.5f),
+                ),
+                exit = fadeOut(tween(150)) + scaleOut(
+                    tween(150),
+                    targetScale = 0.88f,
+                    transformOrigin = TransformOrigin(1f, 0.5f),
+                ),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp),
+                    color = if (showReminderPill) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.secondaryContainer,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .widthIn(max = 200.dp)
+                        .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
+                        .clickable(enabled = showReminderPill) { onReminderTap() },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (showReminderPill) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                            )
                         }
-                        if (!dragged) {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            // 只有确实打断了正在播的表情（姿态可能停在中间帧）才标脏；
-                            // 停在 idle 时姿态本就中性，标脏会让 click 前白跑一次倒放（抬手闪变）。
-                            // 注意别用 hasActiveAnimation 判断：常驻 idle 循环让那个值恒为 true。
-                            if (mood != BallMood.IDLE) controller.markPoseDirty()
-                            mood = BallMood.CLICK
-                            onTap()
-                        }
+                        Text(
+                            text = bubbleText.orEmpty(),
+                            color = if (showReminderPill) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSecondaryContainer,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(BALL_BASE_SIZE)
+                .onGloballyPositioned { coords ->
+                    val pos = coords.positionInWindow()
+                    onOrbCenterInWindow(
+                        Offset(
+                            pos.x + coords.size.width / 2f,
+                            pos.y + coords.size.height / 2f,
+                        )
+                    )
+                }
+                .semantics {
+                    contentDescription = "智能伙伴智友"
+                    stateDescription = when {
+                        isThinking -> "后台处理中"
+                        showReminderPill -> "有新结果待查看"
+                        else -> "待机，点击展开浮窗"
+                    }
+                }
+                .graphicsLayer {
+                    val breathScale = 1f + 0.015f * sin(ambientAngle) * calmWeight +
+                        (if (isThinking) 0.025f * haloPulse else 0f)
+                    val finalScale = appearScale * animatedRestingScale * breathScale
+                    scaleX = finalScale * pressSquishX.value
+                    scaleY = finalScale * pressSquishY.value
+                    alpha = appearScale * animatedRestingAlpha
+
+                    val floatX = cos(ambientAngle * 0.5f) * 0.9.dp.toPx() * calmWeight
+                    val floatY = sin(ambientAngle) * 2.2.dp.toPx() * calmWeight
+                    val floatRot = sin(ambientAngle + 0.6f) * 2.0f * calmWeight
+                    val sway = sampleSwayOffsetRatio(mood, swayPhase.value)
+
+                    translationX = floatX + ballSizePx * sway.x
+                    translationY = floatY + hopOffsetDp.value.dp.toPx() + ballSizePx * sway.y
+                    rotationZ = dragLeanDeg.value + floatRot
+
+                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                }
+        ) {
+            // 与壁纸同源的 Material You 低饱和护盾光环 + 后台思考进度弧
+            MascotBackdropHalo(
+                isThinking = isThinking,
+                hasReminder = showReminderPill,
+                mood = mood,
+                haloPulse = haloPulse,
+                orbitAngle = orbitAngle,
+                rippleProgress = clickRipple.value,
+                modifier = Modifier.matchParentSize(),
+            )
+
+            val dynamicOrbTint = MaterialTheme.colorScheme.primary
+            if (RiveRuntime.ready) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { context ->
+                            RiveAnimationView(context).apply {
+                                val loaded = runCatching {
+                                    setRiveResource(
+                                        resId = R.raw.assistant_ball,
+                                        artboardName = ARTBOARD_NAME,
+                                        animationName = null,
+                                        stateMachineName = null,
+                                        autoplay = false,
+                                        fit = Fit.CONTAIN,
+                                        alignment = RiveAlignment.CENTER,
+                                    )
+                                }.onFailure { Log.w(TAG, "按名称加载 Artboard 失败，回退默认", it) }.isSuccess
+
+                                if (!loaded) {
+                                    runCatching {
+                                        setRiveResource(resId = R.raw.assistant_ball, autoplay = false)
+                                    }.onFailure { Log.e(TAG, "加载 Rive 资源失败", it) }
+                                }
+                                controller.bind(this, coroutineScope)
+                            }
+                        },
+                        onRelease = { controller.release() },
+                    )
+                    // 跟随系统壁纸 Material You 低饱和取色：仅置换蓝球色相/饱和度，白色眼睛与手势保持高对比纯白
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawCircle(
+                            color = dynamicOrbTint,
+                            radius = size.minDimension * 0.45f,
+                            blendMode = BlendMode.Color,
+                        )
+                    }
+                }
+            } else {
+                FallbackMascotOrb(
+                    mood = mood,
+                    isThinking = isThinking,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            // 手势层：支持轻点展开 3/4 浮窗与轻度自由拖拽（松手贴边，状态切换自动归位）
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .pointerInput(chatOpen, maxDragX, maxDragY) {
+                        if (chatOpen) return@pointerInput
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            coroutineScope.launch { pressSquishX.animateTo(1.09f, tween(90)) }
+                            coroutineScope.launch { pressSquishY.animateTo(0.89f, tween(90)) }
+                            var dragged = false
+                            var travelled = Offset.Zero
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                val delta = change.position - change.previousPosition
+                                if (!dragged) {
+                                    travelled += delta
+                                    if (travelled.getDistance() > viewConfiguration.touchSlop) dragged = true
+                                }
+                                if (dragged) {
+                                    change.consume()
+                                    val next = clampedDragOffset(dragOffset.value + delta, maxDragX, maxDragY)
+                                    val lean = (-delta.x * 0.42f).coerceIn(-14f, 14f)
+                                    coroutineScope.launch {
+                                        dragOffset.snapTo(next)
+                                        dragLeanDeg.snapTo(lean)
+                                    }
+                                }
+                            }
+                            coroutineScope.launch {
+                                pressSquishX.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
+                            }
+                            coroutineScope.launch {
+                                pressSquishY.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
+                            }
+                            coroutineScope.launch {
+                                dragLeanDeg.animateTo(0f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow))
+                            }
+
+                            if (dragged) {
+                                val snapped = snapHorizontalEdgeOffset(dragOffset.value, maxDragX, maxDragY)
+                                coroutineScope.launch {
+                                    dragOffset.animateTo(
+                                        targetValue = snapped,
+                                        animationSpec = spring(Spring.DampingRatioLowBouncy, Spring.StiffnessMediumLow),
+                                    )
+                                }
+                            } else {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                coroutineScope.launch {
+                                    clickRipple.snapTo(0f)
+                                    clickRipple.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
+                                    clickRipple.snapTo(0f)
+                                }
+                                coroutineScope.launch {
+                                    hopOffsetDp.animateTo(-8f, tween(95, easing = FastOutSlowInEasing))
+                                    hopOffsetDp.animateTo(0f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
+                                }
+                                mood = BallMood.CLICK
+                                clickNonce++
+                                if (showReminderPill) onReminderTap() else onTap()
+                            }
+                        }
+                    }
+            )
+        }
+        }
+    }
+}
+
+/**
+ * 与 Material You 壁纸同源的低饱和度衬盘与光环：
+ * 深调基底保证白眼/思考手指锐利可辨，外圈与弧线色相自动跟随系统壁纸主题。
+ */
+@Composable
+private fun MascotBackdropHalo(
+    isThinking: Boolean,
+    hasReminder: Boolean,
+    mood: BallMood,
+    haloPulse: Float,
+    orbitAngle: Float,
+    rippleProgress: Float,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val deepCore = remember(scheme.primary) { lerp(scheme.primary, Color(0xFF10141B), 0.56f) }
+    val midCore = remember(scheme.primary) { lerp(scheme.primary, Color(0xFF171D28), 0.36f) }
+    val rimTint = remember(scheme.primary, scheme.primaryContainer) { lerp(scheme.primary, scheme.primaryContainer, 0.42f) }
+
+    Canvas(modifier = modifier) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val radius = size.minDimension * 0.45f
+        val thinkingBoost = if (isThinking) 1f else 0f
+        val moodHighlight = if (mood == BallMood.CLICK || mood == BallMood.LOOK_AROUND) 0.08f else 0f
+
+        // 外层同源柔和光晕
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.56f to scheme.primaryContainer.copy(alpha = 0.42f + 0.14f * thinkingBoost),
+                    0.88f to scheme.primary.copy(alpha = 0.14f + 0.08f * haloPulse * thinkingBoost),
+                    1.00f to Color.Transparent,
+                ),
+                center = center,
+                radius = size.minDimension * 0.56f,
+            ),
+            radius = size.minDimension * 0.56f,
+            center = center,
         )
+
+        // 核心同源深调衬盘，保证高对比白色眼睛/手势轮廓
+        val coreAlpha = 0.64f + 0.16f * thinkingBoost + moodHighlight
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.00f to deepCore.copy(alpha = (coreAlpha + 0.08f).coerceAtMost(0.88f)),
+                    0.70f to midCore.copy(alpha = coreAlpha),
+                    0.96f to scheme.primary.copy(alpha = (coreAlpha - 0.18f).coerceAtLeast(0.28f)),
+                    1.00f to rimTint.copy(alpha = 0.16f),
+                ),
+                center = center,
+                radius = radius,
+            ),
+            radius = radius,
+            center = center,
+        )
+
+        // 精细同源边缘轮廓
+        drawCircle(
+            color = rimTint.copy(alpha = 0.55f + 0.25f * thinkingBoost + (if (hasReminder) 0.2f else 0f)),
+            radius = radius - 0.8.dp.toPx(),
+            center = center,
+            style = Stroke(width = 1.6.dp.toPx()),
+        )
+
+        // 后台思考运行进度弧
+        if (isThinking) {
+            val waveR = radius * (1.01f + 0.12f * haloPulse)
+            drawCircle(
+                color = scheme.primary.copy(alpha = 0.30f * (1f - haloPulse * 0.6f)),
+                radius = waveR,
+                center = center,
+                style = Stroke(width = 2.dp.toPx()),
+            )
+            rotate(degrees = orbitAngle, pivot = center) {
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        0.00f to Color.Transparent,
+                        0.50f to scheme.primary.copy(alpha = 0.90f),
+                        0.85f to scheme.primaryContainer.copy(alpha = 0.95f),
+                        1.00f to Color.Transparent,
+                        center = center,
+                    ),
+                    startAngle = 0f,
+                    sweepAngle = 215f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - radius - 2.dp.toPx(), center.y - radius - 2.dp.toPx()),
+                    size = Size((radius + 2.dp.toPx()) * 2f, (radius + 2.dp.toPx()) * 2f),
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+                )
+            }
+        }
+
+        if (rippleProgress in 0.01f..0.99f) {
+            val rippleR = radius * (0.94f + 0.26f * rippleProgress)
+            drawCircle(
+                color = scheme.primary.copy(alpha = 0.52f * (1f - rippleProgress)),
+                radius = rippleR,
+                center = center,
+                style = Stroke(width = 2.2.dp.toPx()),
+            )
+        }
+    }
+}
+
+/** Rive 运行时不可用时的纯 Compose 同源低饱和兜底“智友”球 */
+@Composable
+private fun FallbackMascotOrb(
+    mood: BallMood,
+    isThinking: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val bodyHi = remember(scheme.primary, scheme.surface) { lerp(scheme.primary, scheme.surface, 0.24f) }
+    val bodyLo = remember(scheme.primary) { lerp(scheme.primary, Color(0xFF14181F), 0.32f) }
+
+    val infinite = rememberInfiniteTransition(label = "fallbackOrb")
+    val pulse by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "pulse",
+    )
+    val bob by infinite.animateFloat(
+        initialValue = -2f,
+        targetValue = 2f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "bob",
+    )
+
+    Canvas(modifier = modifier) {
+        val center = Offset(size.width / 2f, size.height / 2f + bob.dp.toPx())
+        val radius = size.minDimension * 0.36f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(bodyHi, scheme.primary, bodyLo),
+                center = Offset(center.x - radius * 0.28f, center.y - radius * 0.28f),
+                radius = radius * 1.4f,
+            ),
+            radius = radius,
+            center = center,
+        )
+        val eyeOffsetX = radius * 0.30f + if (mood == BallMood.LOOK_AROUND) radius * 0.10f else 0f
+        val eyeY = center.y - radius * 0.06f
+        val eyeH = when {
+            isThinking -> radius * 0.14f
+            mood == BallMood.CLICK -> radius * 0.18f
+            else -> radius * (0.28f - 0.06f * pulse)
+        }
+        val eyeW = radius * 0.14f
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(center.x - eyeOffsetX - eyeW / 2f, eyeY - eyeH / 2f),
+            size = Size(eyeW, eyeH),
+            cornerRadius = CornerRadius(eyeW / 2f, eyeW / 2f),
+        )
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(center.x + eyeOffsetX - eyeW / 2f, eyeY - eyeH / 2f),
+            size = Size(eyeW, eyeH),
+            cornerRadius = CornerRadius(eyeW / 2f, eyeW / 2f),
+        )
+        if (isThinking) {
+            val handAngle = -20f + 16f * pulse
+            rotate(degrees = handAngle, pivot = center) {
+                drawRoundRect(
+                    color = Color.White,
+                    topLeft = Offset(center.x - radius * 1.06f, center.y - radius * 0.14f),
+                    size = Size(radius * 0.28f, radius * 0.14f),
+                    cornerRadius = CornerRadius(radius * 0.07f, radius * 0.07f),
+                )
+            }
+        }
     }
 }

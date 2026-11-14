@@ -3,470 +3,555 @@ package com.zzu.zhizai.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.foundation.layout.*
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddTask
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.OpenInBrowser
-import androidx.compose.material.icons.filled.Radar
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.rounded.AddTask
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zzu.zhizai.core.AppGraph
 import com.zzu.zhizai.data.model.CampusNews
 import com.zzu.zhizai.data.model.TodoItem
 import com.zzu.zhizai.data.model.TodoSource
-import com.zzu.zhizai.ui.theme.SuccessGreen
-import com.zzu.zhizai.ui.theme.WarningOrange
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val RADAR_TAGS = listOf("全部", "竞赛", "奖助", "保研", "讲座", "日常")
+
+/**
+ * 官网资讯雷达独立核心模块：
+ * 实时抓取郑州大学官网与学工网通知，结合学生个人画像低饱和匹配打分、AI 提炼与一键转待办。
+ */
 @Composable
-fun NewsRadarScreen(appGraph: AppGraph) {
+fun NewsRadarScreen(
+    appGraph: AppGraph,
+    reserveTopOrbSpace: Boolean = false,
+    onOpenAiPrompt: (String) -> Unit = {},
+) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-    val userProfile by appGraph.userProfile.collectAsState()
+    val scope = rememberCoroutineScope()
+    val scheme = MaterialTheme.colorScheme
+
+    val profile by appGraph.userProfile.collectAsStateWithLifecycle()
+    val allNews by appGraph.newsRepo.observeAllNews().collectAsState(initial = emptyList())
 
     var selectedTag by remember { mutableStateOf("全部") }
-    var newsList by remember { mutableStateOf<List<CampusNews>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(false) }
     var isSyncing by remember { mutableStateOf(false) }
-    var summarizingId by remember { mutableStateOf<String?>(null) }
-    var extractingTodoId by remember { mutableStateOf<String?>(null) }
     var syncError by remember { mutableStateOf<String?>(null) }
+    var busyNewsId by remember { mutableStateOf<String?>(null) }
+    var lastSyncAt by remember { mutableStateOf(appGraph.prefsStore.lastNewsSyncAt) }
 
-    // 新闻转待办确认弹窗状态
+    // 转待办弹窗状态（复用 TodoDraftDialog）
     var showTodoDialog by remember { mutableStateOf(false) }
-    var todoHint by remember { mutableStateOf<String?>(null) }
     var draftTitle by remember { mutableStateOf("") }
     var draftDeadline by remember { mutableStateOf("") }
-    var draftCategory by remember { mutableStateOf("竞赛活动") }
+    var draftCategory by remember { mutableStateOf("日常") }
     var draftContent by remember { mutableStateOf("") }
-
-    val tags = listOf("全部", "竞赛", "奖助", "保研", "讲座", "日常")
-    val todoCategories = listOf("课程作业", "考试复习", "竞赛活动", "缴费充值", "日常")
-    val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.CHINA) }
-
-    suspend fun reloadFromDb(tag: String) {
-        newsList = appGraph.newsRepo.getNews(if (tag == "全部") null else tag)
-    }
+    var parseNotice by remember { mutableStateOf<String?>(null) }
 
     fun triggerLiveSync(showToast: Boolean) {
         if (isSyncing) return
-        coroutineScope.launch {
+        scope.launch {
             isSyncing = true
             syncError = null
             runCatching { appGraph.newsRepo.syncLatestNews() }
                 .onSuccess { res ->
-                    reloadFromDb(selectedTag)
+                    lastSyncAt = appGraph.prefsStore.lastNewsSyncAt
                     if (showToast) {
                         Toast.makeText(
                             context,
-                            "已同步 ${res.totalCount} 条（学工网 ${res.studentCount} · 学校官网 ${res.universityCount}）",
+                            "已同步 ${res.totalCount} 条通知（学工网 ${res.studentCount} · 官网 ${res.universityCount}）",
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
                 }
                 .onFailure { err ->
-                    syncError = err.localizedMessage ?: "同步失败"
-                    if (showToast) {
-                        Toast.makeText(context, "抓取失败：${err.localizedMessage}", Toast.LENGTH_LONG).show()
-                    }
+                    syncError = err.localizedMessage ?: "同步失败，请稍后重试"
                 }
             isSyncing = false
         }
     }
 
     LaunchedEffect(Unit) {
-        isLoading = true
-        reloadFromDb(selectedTag)
-        isLoading = false
-
-        val lastSync = appGraph.prefsStore.lastNewsSyncAt
-        val stale = (System.currentTimeMillis() - lastSync) > TimeUnit.HOURS.toMillis(4)
-        if (lastSync == 0L || stale) {
+        if (allNews.isEmpty()) {
+            appGraph.newsRepo.getNews(null)
+        }
+        val stale = System.currentTimeMillis() - appGraph.prefsStore.lastNewsSyncAt > TimeUnit.HOURS.toMillis(4)
+        if (appGraph.prefsStore.lastNewsSyncAt == 0L || stale) {
             triggerLiveSync(showToast = false)
         }
     }
 
-    LaunchedEffect(selectedTag) {
-        reloadFromDb(selectedTag)
-    }
-
-    LaunchedEffect(userProfile) {
+    LaunchedEffect(profile) {
         appGraph.newsRepo.rescoreAllByProfile()
-        reloadFromDb(selectedTag)
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Radar, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text("官网资讯画像雷达", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                        }
-                        val lastAt = appGraph.prefsStore.lastNewsSyncAt
-                        Text(
-                            text = if (lastAt > 0L) {
-                                "学生工作网 + 学校官网 · 更新于 ${timeFmt.format(Date(lastAt))}"
-                            } else {
-                                "数据源：学生工作网 + 郑大官网（待同步）"
-                            },
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        enabled = !isSyncing,
-                        onClick = { triggerLiveSync(showToast = true) },
-                    ) {
-                        if (isSyncing) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Default.Refresh, contentDescription = "抓取最新官网通知", tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            Card(
+    val visibleNews = remember(allNews, selectedTag) {
+        val list = if (selectedTag == "全部") {
+            allNews
+        } else {
+            allNews.filter { it.tag.contains(selectedTag, ignoreCase = true) || it.title.contains(selectedTag) }
+        }
+        list.sortedWith(compareByDescending<CampusNews> { it.matchScore }.thenByDescending { it.publishDate })
+    }
+
+    val headerReserveEnd by animateDpAsState(
+        targetValue = if (reserveTopOrbSpace) 76.dp else 0.dp,
+        animationSpec = tween(260),
+        label = "radarHeaderOrbReserve",
+    )
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(scheme.background),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars))
+            Spacer(Modifier.height(10.dp))
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
-                shape = RoundedCornerShape(8.dp),
+                    .padding(end = headerReserveEnd),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(6.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "基于画像：${userProfile.college} · 偏好 ${userProfile.interestTags.joinToString("/")} 匹配排序",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = "资讯雷达",
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onBackground,
+                        letterSpacing = (-0.3).sp,
+                    )
+                    val tagPreview = profile.interestTags.take(3).joinToString(" · ").ifBlank { "全校公告" }
+                    val syncTimeStr = if (lastSyncAt > 0L) {
+                        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(lastSyncAt)) + " 更新"
+                    } else {
+                        "等待同步"
+                    }
+                    Text(
+                        text = "画像：$tagPreview · $syncTimeStr",
+                        fontSize = 12.sp,
+                        color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
 
-            if (isSyncing) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
-                )
-            }
+                Spacer(Modifier.width(8.dp))
 
-            syncError?.let { err ->
-                Text(
-                    text = "⚠️ 最近抓取提示：$err（当前展示本地缓存）",
-                    fontSize = 11.sp,
-                    color = WarningOrange,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-                )
-            }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = scheme.primaryContainer,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                val tags = profile.interestTags.joinToString("、")
+                                onOpenAiPrompt(
+                                    "请结合我的个人画像（关注：$tags），调用官网资讯雷达筛选近期匹配度最高或快截止的通知，用简洁清单给我速览建议",
+                                )
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = scheme.onPrimaryContainer,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "AI 速览",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = scheme.onPrimaryContainer,
+                            )
+                        }
+                    }
 
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(tags) { t ->
+                    IconButton(
+                        onClick = { triggerLiveSync(showToast = true) },
+                        enabled = !isSyncing,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "同步官网公告")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(RADAR_TAGS) { tag ->
                     FilterChip(
-                        selected = selectedTag == t,
-                        onClick = { selectedTag = t },
-                        label = { Text(t, fontSize = 13.sp) },
+                        selected = selectedTag == tag,
+                        onClick = { selectedTag = tag },
+                        label = { Text(tag, fontSize = 12.5.sp) },
                     )
                 }
             }
+        }
 
-            if (isLoading && newsList.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            } else if (newsList.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("该分类下暂无通知，点击右上角刷新试试", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+        syncError?.let { err ->
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = scheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    items(newsList, key = { it.id }) { news ->
-                        val isStudentSource = news.id.startsWith("student_")
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            shape = RoundedCornerShape(12.dp),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        AssistChip(
-                                            onClick = {},
-                                            label = { Text(news.tag, fontSize = 11.sp) },
-                                            modifier = Modifier.height(24.dp),
-                                        )
-                                        Surface(
-                                            color = if (isStudentSource) {
-                                                MaterialTheme.colorScheme.secondaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceVariant
-                                            },
-                                            shape = RoundedCornerShape(8.dp),
-                                        ) {
-                                            Text(
-                                                text = if (isStudentSource) "学工重点" else "学校官网",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            )
-                                        }
-                                    }
-
-                                    Surface(
-                                        color = if (news.matchScore >= 85) {
-                                            SuccessGreen.copy(alpha = 0.15f)
-                                        } else {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                    ) {
-                                        Text(
-                                            "${news.matchScore}% 匹配",
-                                            color = if (news.matchScore >= 85) SuccessGreen else MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                        )
-                                    }
-                                }
-
-                                Spacer(Modifier.height(8.dp))
-                                Text(news.title, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 22.sp)
-
-                                if (news.aiSummary.isNotBlank()) {
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        "🤖 AI 要点：${news.aiSummary}",
-                                        fontSize = 13.sp,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        lineHeight = 18.sp,
-                                    )
-                                } else if (news.contentSnippet.isNotBlank()) {
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        news.contentSnippet,
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis,
-                                        lineHeight = 17.sp,
-                                    )
-                                }
-
-                                Spacer(Modifier.height(10.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        "${news.sourceDepartment} · ${news.publishDate}",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        TextButton(
-                                            enabled = summarizingId != news.id,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                            onClick = {
-                                                coroutineScope.launch {
-                                                    summarizingId = news.id
-                                                    appGraph.newsRepo.summarizeWithAi(news.id)
-                                                        .onSuccess { reloadFromDb(selectedTag) }
-                                                        .onFailure { err ->
-                                                            Toast.makeText(
-                                                                context,
-                                                                err.localizedMessage ?: "AI 总结失败",
-                                                                Toast.LENGTH_SHORT,
-                                                            ).show()
-                                                        }
-                                                    summarizingId = null
-                                                }
-                                            },
-                                        ) {
-                                            Text(
-                                                if (summarizingId == news.id) "提炼中..." else "AI总结",
-                                                fontSize = 12.sp,
-                                            )
-                                        }
-
-                                        TextButton(
-                                            enabled = extractingTodoId != news.id,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                            onClick = {
-                                                coroutineScope.launch {
-                                                    extractingTodoId = news.id
-                                                    val (draft, hint) = appGraph.newsRepo.extractTodoDraft(news.id)
-                                                    draftTitle = draft.title
-                                                    draftDeadline = draft.deadlineText
-                                                    draftCategory = if (draft.category in todoCategories) draft.category else "日常"
-                                                    draftContent = draft.content
-                                                    todoHint = hint
-                                                    extractingTodoId = null
-                                                    showTodoDialog = true
-                                                }
-                                            },
-                                        ) {
-                                            Icon(Icons.Default.AddTask, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(Modifier.width(3.dp))
-                                            Text(
-                                                if (extractingTodoId == news.id) "解析..." else "转待办",
-                                                fontSize = 12.sp,
-                                            )
-                                        }
-
-                                        IconButton(
-                                            onClick = {
-                                                runCatching {
-                                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(news.url))
-                                                    context.startActivity(intent)
-                                                }.onFailure {
-                                                    Toast.makeText(context, "无法打开浏览器", Toast.LENGTH_SHORT).show()
-                                                }
-                                            },
-                                            modifier = Modifier.size(30.dp),
-                                        ) {
-                                            Icon(
-                                                Icons.Default.OpenInBrowser,
-                                                contentDescription = "查看原文",
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    item { Spacer(Modifier.height(16.dp)) }
+                    Text(
+                        text = err,
+                        fontSize = 12.sp,
+                        color = scheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
                 }
             }
+        }
+
+        if (visibleNews.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = scheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, scheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = if (isSyncing) "正在抓取郑大官网与学工网通知…" else "该分类暂无公告",
+                            fontSize = 13.5.sp,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        } else {
+            items(visibleNews, key = { it.id }) { news ->
+                RadarNewsCard(
+                    news = news,
+                    isBusy = busyNewsId == news.id,
+                    onSummarize = {
+                        scope.launch {
+                            busyNewsId = news.id
+                            appGraph.newsRepo.summarizeWithAi(news.id)
+                                .onFailure { err ->
+                                    Toast.makeText(
+                                        context,
+                                        err.localizedMessage ?: "提炼失败，请检查大模型 API 配置",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            busyNewsId = null
+                        }
+                    },
+                    onConvertTodo = {
+                        scope.launch {
+                            busyNewsId = news.id
+                            val (draft, notice) = appGraph.newsRepo.extractTodoDraft(news.id)
+                            busyNewsId = null
+                            draftTitle = draft.title
+                            draftDeadline = draft.deadlineText
+                            draftCategory = if (draft.category in EDITABLE_TODO_CATEGORIES) draft.category else "日常"
+                            draftContent = draft.content
+                            parseNotice = notice
+                            showTodoDialog = true
+                        }
+                    },
+                    onOpenOriginal = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(news.url)))
+                        }.onFailure {
+                            Toast.makeText(context, "无法打开链接：${news.url}", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
+            }
+        }
+
+        item {
+            Spacer(
+                modifier = Modifier
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .height(108.dp),
+            )
         }
     }
 
     if (showTodoDialog) {
-        AlertDialog(
-            onDismissRequest = { showTodoDialog = false },
-            title = { Text("官网通知一键转待办", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    todoHint?.let { hint ->
-                        Text(hint, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    OutlinedTextField(
-                        value = draftTitle,
-                        onValueChange = { draftTitle = it },
-                        label = { Text("待办标题") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+        TodoDraftDialog(
+            source = TodoSource.NEWS_RADAR,
+            title = draftTitle,
+            deadline = draftDeadline,
+            category = draftCategory,
+            content = draftContent,
+            parseError = parseNotice,
+            onTitleChange = { draftTitle = it },
+            onDeadlineChange = { draftDeadline = it },
+            onCategoryChange = { draftCategory = it },
+            onContentChange = { draftContent = it },
+            onConfirm = {
+                scope.launch {
+                    appGraph.todoDao.insertTodo(
+                        TodoItem(
+                            title = draftTitle.trim(),
+                            content = draftContent.trim(),
+                            deadlineText = draftDeadline.trim(),
+                            category = draftCategory,
+                            source = TodoSource.NEWS_RADAR,
+                        ),
                     )
-                    OutlinedTextField(
-                        value = draftDeadline,
-                        onValueChange = { draftDeadline = it },
-                        label = { Text("截止时间") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = draftContent,
-                        onValueChange = { draftContent = it },
-                        label = { Text("说明 / 申报条件") },
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(todoCategories) { cat ->
-                            FilterChip(
-                                selected = draftCategory == cat,
-                                onClick = { draftCategory = cat },
-                                label = { Text(cat, fontSize = 11.sp) },
-                            )
-                        }
-                    }
+                    appGraph.notifyWidgetsUpdated()
+                    showTodoDialog = false
+                    Toast.makeText(context, "已加入待办清单", Toast.LENGTH_SHORT).show()
                 }
             },
-            confirmButton = {
-                Button(
-                    enabled = draftTitle.isNotBlank(),
-                    onClick = {
-                        coroutineScope.launch {
-                            appGraph.todoDao.insertTodo(
-                                TodoItem(
-                                    title = draftTitle.trim(),
-                                    content = draftContent.trim(),
-                                    deadlineText = draftDeadline.trim(),
-                                    category = draftCategory,
-                                    source = TodoSource.NEWS_RADAR,
-                                ),
-                            )
-                            appGraph.notifyWidgetsUpdated()
-                            showTodoDialog = false
-                            Toast.makeText(context, "✅ 已存入待办与全景时间轴", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                ) {
-                    Text("确认存入待办")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTodoDialog = false }) { Text("取消") }
-            },
+            onDismiss = { showTodoDialog = false },
         )
+    }
+}
+
+@Composable
+private fun RadarNewsCard(
+    news: CampusNews,
+    isBusy: Boolean,
+    onSummarize: () -> Unit,
+    onConvertTodo: () -> Unit,
+    onOpenOriginal: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val (matchBg, matchInk) = when {
+        news.matchScore >= 85 -> scheme.primaryContainer to scheme.onPrimaryContainer
+        news.matchScore >= 68 -> scheme.secondaryContainer to scheme.onSecondaryContainer
+        else -> scheme.surfaceVariant to scheme.onSurfaceVariant
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = scheme.surface,
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = matchBg,
+                    ) {
+                        Text(
+                            text = if (news.matchScore >= 85) "高匹配 ${news.matchScore}%" else "匹配 ${news.matchScore}%",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = matchInk,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = scheme.surfaceVariant,
+                    ) {
+                        Text(
+                            text = news.tag.ifBlank { "综合" },
+                            fontSize = 10.5.sp,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    Text(
+                        text = news.sourceDepartment,
+                        fontSize = 11.sp,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = news.publishDate,
+                    fontSize = 11.sp,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                text = news.title,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                lineHeight = 20.sp,
+            )
+
+            if (news.aiSummary.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = scheme.secondaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "AI 提炼：${news.aiSummary}",
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = scheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+            } else if (news.contentSnippet.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = news.contentSnippet,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadarActionPill(
+                    label = if (isBusy) "处理中…" else "AI 提炼",
+                    icon = Icons.Rounded.AutoAwesome,
+                    container = scheme.primaryContainer,
+                    ink = scheme.onPrimaryContainer,
+                    enabled = !isBusy,
+                    loading = isBusy,
+                    onClick = onSummarize,
+                )
+                RadarActionPill(
+                    label = "转待办",
+                    icon = Icons.Rounded.AddTask,
+                    container = scheme.surfaceVariant,
+                    ink = scheme.onSurfaceVariant,
+                    enabled = !isBusy,
+                    loading = false,
+                    onClick = onConvertTodo,
+                )
+                Spacer(Modifier.weight(1f))
+                RadarActionPill(
+                    label = "原文",
+                    icon = Icons.Rounded.OpenInBrowser,
+                    container = scheme.surfaceVariant.copy(alpha = 0.65f),
+                    ink = scheme.onSurfaceVariant,
+                    enabled = true,
+                    loading = false,
+                    onClick = onOpenOriginal,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RadarActionPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    container: androidx.compose.ui.graphics.Color,
+    ink: androidx.compose.ui.graphics.Color,
+    enabled: Boolean,
+    loading: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = container,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (loading) {
+                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.8.dp, color = ink)
+            } else {
+                Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(13.dp))
+            }
+            Spacer(Modifier.width(4.dp))
+            Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = ink)
+        }
     }
 }

@@ -6,10 +6,10 @@
     <string name="widget_unified_timeline">今日全景时间轴</string>
     <string name="widget_unified_timeline_desc">课表与待办双流合一时间轴：抬手即览今日课程、自适应闹钟与紧迫待办</string>
     <string name="nav_home">今日</string>
-    <string name="nav_chat">灵犀管家</string>
-    <string name="nav_todo">智能待办</string>
-    <string name="nav_radar">资讯雷达</string>
-    <string name="nav_settings">设置</string>
+    <string name="nav_chat">智友</string>
+    <string name="nav_todo">待办</string>
+    <string name="nav_radar">雷达</string>
+    <string name="nav_settings">我的</string>
 
     <!-- ── 桌面小组件 ──────────────────────────────────────────────────────
          name = 选择页里显示的名字；desc = 名字下面那行说明。
