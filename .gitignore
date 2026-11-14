@@ -33,3 +33,19 @@ api_keys.properties
 *申报表*
 ANTIGRAVITY-*.md
 
+# 本机合并/取证临时件（2026-11-14 与上游 1.1.0-beta 合并时产生）
+.merge-backup/
+.merge-incoming/
+.riveprobe/
+.kotlin/
+dist/
+
+# 离线兜底仓库：只在本机 Gradle 连不上 Maven 时放缺件（当前仅 jsoup 1.18.3）
+local-maven/
+
+# 个人 AI 记忆笔记，不属于工程产物
+.workbuddy-ai/
+
+# 本地维护的功能文档，不入库（交接说明看 AGENTS.md）
+项目功能文档.md
+

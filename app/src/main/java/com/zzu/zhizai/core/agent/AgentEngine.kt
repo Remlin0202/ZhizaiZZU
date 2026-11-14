@@ -6,6 +6,8 @@ import com.zzu.zhizai.core.plugin.PluginResult
 import com.zzu.zhizai.data.model.UserProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import java.time.LocalDate
@@ -34,6 +36,10 @@ class AgentEngine(
     private val _events = MutableSharedFlow<AgentEvent>()
     val events: Flow<AgentEvent> = _events
 
+    /** 是否正在思考（驱动悬浮小球「灵犀」的思考动画） */
+    private val _isThinking = MutableStateFlow(false)
+    val isThinking: StateFlow<Boolean> = _isThinking
+
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun clearHistory() {
@@ -46,6 +52,15 @@ class AgentEngine(
      * 发送用户消息并推进 Agent 思考与多轮工具调用循环
      */
     suspend fun sendMessage(userInput: String): AgentMessage {
+        _isThinking.value = true
+        try {
+            return runSendMessage(userInput)
+        } finally {
+            _isThinking.value = false
+        }
+    }
+
+    private suspend fun runSendMessage(userInput: String): AgentMessage {
         val userMsg = AgentMessage(role = "user", content = userInput)
         conversationHistory.add(userMsg)
 

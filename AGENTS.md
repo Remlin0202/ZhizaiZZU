@@ -38,6 +38,8 @@ AGENTS_Contest/
 ├── settings.gradle.kts                      # 国内阿里云镜像加速配置
 ├── gradle.properties                        # JVM 内存与编译参数配置
 ├── gradle/libs.versions.toml                # 统一依赖版本控制 (Version Catalog)
+├── 文档资料/                                 # 大赛通知、附件1需求清单、申报表模板
+├── 郑州大学首届AI智能体创新应用大赛项目申报表_智在郑大.docx  # 官方申报表定稿
 └── app/
     ├── build.gradle.kts                     # App 模块依赖 (Compose, Room, OkHttp, KSP)
     ├── src/main/
@@ -49,6 +51,11 @@ AGENTS_Contest/
     │       ├── MainActivity.kt              # 底部 5 Tab 导航主框架
     │       ├── core/
     │       │   ├── AppGraph.kt              # 全局单例依赖注入容器 (极速零反射)
+    │       │   ├── AppError.kt              # 统一校园接口异常 (ReLoginRequired / 网络不可达)
+    │       │   ├── ScheduleText.kt          # 课表文本格式化
+    │       │   ├── WeekAlignment.kt         # 教学周对齐计算
+    │       │   ├── crypto/Crypto.kt         # Keystore 派生密钥的本地加密
+    │       │   ├── net/HttpClients.kt       # cas / eas / ecard / web 四个 OkHttp 实例
     │       │   ├── agent/                   # 智能体核心引擎 (基于 ohmypi 规范)
     │       │   │   ├── AgentEngine.kt       # 端侧 Prompt 组装与多轮工具调用循环
     │       │   │   ├── AgentMessage.kt      # 对话消息与 ToolCall 契约模型
@@ -57,16 +64,21 @@ AGENTS_Contest/
     │       │       ├── CampusPlugin.kt      # 插件抽象契约接口 (导出 JSON Schema)
     │       │       ├── PluginRegistry.kt    # 插件动态注册与统一分发中心
     │       │       ├── SchedulePlugin.kt    # 【插件1】教务课表查询与冲突检测
-    │       │       ├── AlarmPlugin.kt       # 【插件2】自适应动态闹钟智能计算
-    │       │       ├── TodoPlugin.kt        # 【插件3】智能待办增删改查
-    │       │       ├── DormElectricityPlugin.kt # 【插件4】宿舍照明/空调电费预警
-    │       │       └── CampusRadarPlugin.kt # 【插件5】官网竞赛与学术画像雷达
+    │       │       ├── EmptyRoomPlugin.kt   # 【插件2】空教室查询
+    │       │       ├── AlarmPlugin.kt       # 【插件3】自适应动态闹钟智能计算
+    │       │       ├── TodoPlugin.kt        # 【插件4】智能待办增删改查
+    │       │       ├── DormElectricityPlugin.kt # 【插件5】宿舍照明/空调电费预警
+    │       │       └── CampusRadarPlugin.kt # 【插件6】官网竞赛与学术画像雷达
     │       ├── data/
-    │       │   ├── db/                      # Room 本地持久化 (AppDatabase, TodoDao, CampusNewsDao)
-    │       │   ├── model/                   # 核心领域实体 (Course, TodoItem, CampusNews, UserProfile)
-    │       │   ├── eas/CourseRepository.kt  # 教务排课数据仓储
-    │       │   ├── ecard/ElectricityRepository.kt # 宿舍电费数据仓储
-    │       │   └── news/NewsRepository.kt   # 校园资讯抓取与种子仓储
+    │       │   ├── db/                      # Room 持久化 (CampusEntities: 待办/资讯/课程/节次/电量/流水)
+    │       │   ├── model/                   # 领域实体 (Course, TodoItem, CampusNews, EmptyClassroom, UserProfile)
+    │       │   ├── auth/                    # CAS 登录 (CasClient, AuthRepository, TokenStore)
+    │       │   ├── prefs/AppPrefsStore.kt   # 偏好与同步时间戳持久化
+    │       │   ├── room/RoomCatalog.kt      # 宿舍电表编码规则 (取代 assets/rooms.json)
+    │       │   ├── eas/                     # 教务直连 (EasClient, UndergradIdentityProbe, CourseRepository)
+    │       │   ├── ecard/                   # 一卡通与电费 (EcardClient, ElectricityRepository)
+    │       │   └── news/                    # 官网抓取与画像打分 (CampusNewsScraper, NewsScorer, NewsRepository)
+    │       ├── domain/                      # AcademicTrack (本/非本科判定) · EnergyStats (能耗与余额)
     │       ├── ui/
     │       │   ├── theme/                   # Material 3 调色盘与 Material You 动态取色
     │       │   └── screens/
@@ -74,12 +86,56 @@ AGENTS_Contest/
     │       │       ├── ChatScreen.kt        # “灵犀”管家对话流 + Generative UI 卡片
     │       │       ├── TodoScreen.kt        # 分类待办清单与状态管理
     │       │       ├── NewsRadarScreen.kt   # 官网资讯画像雷达推荐页
-    │       │       └── SettingsScreen.kt   # 大模型 API Key 配置与作息通勤参数
+    │       │       ├── SettingsScreen.kt    # 大模型 API Key 配置与作息通勤参数
+    │       │       ├── CasLoginDialog.kt    # 统一身份认证登录弹窗
+    │       │       └── RoomPickerDialog.kt  # 电表房间选择弹窗
     │       ├── service/
     │       │   └── ShareImportActivity.kt   # 接收微信/QQ群通知截图的系统级 Intent
     │       └── widget/
     │           └── UnifiedTimelineWidget.kt # 课表待办合一桌面小组件 (RemoteViews)
+    └── src/test/java/com/zzu/zhizai/        # 6 个单元测试 (课表/闹钟/资讯/电表/加密/周次)
 ```
+
+---
+
+### 3.1 悬浮小球「灵犀」模块（Rive 矢量动画）
+
+| 文件 | 职责 |
+| :--- | :--- |
+| `app/src/main/res/raw/assistant_ball.riv` | 小球表情动画资源（Artboard：`Artboard 1`；动画共 5 段：`idle`（常驻循环，自带眨眼/呼吸）/ `click` / `thinking` / `start_thinking` / `lookAround`；无 `wink`） |
+| `ui/assistant/AssistantBall.kt` | `BallMood` 情绪状态机 + `BallRiveController`（legacy `RiveAnimationView` 封装）+ `AssistantBallOverlay` 悬浮球 Composable；`SWAY_SPECS` 定义「摇头联动」（面部摆头时小球跟着晃） |
+| `MainActivity.kt` | 根 `Box` 叠加悬浮球；`assistantOpen` 控制全屏对话页；`BackHandler` 优先关闭对话页 |
+| `core/agent/AgentEngine.kt` | 对外暴露 `isThinking: StateFlow<Boolean>`，驱动小球思考动画 |
+
+状态机约定：`IDLE`（**常驻 `idle` 循环**，不再停到无动画；idle **每走完一圈**有 **20%** 概率插播一次 `lookAround`，靠 `RiveFileController.Listener.notifyLoop` 事件驱动，不是定时器）→ `CLICK`（点击）→ `THINKING_START`（start_thinking 单次，播完或 2.5s 超时切下一态）→ `THINKING_LOOP`（thinking 循环）→ 思考结束**直接跳回 `IDLE`**（美术没做退场动画，靠 idle 第 0 帧的中性姿态接住）。
+
+> **静止时绝对不要 `stop()`（这是“播完 `lookAround` 后眼睛消失”的根因）。**
+> `RiveArtboardRenderer.advance()` 在没有任何动画实例时会 `stopThread()` 停掉渲染线程，TextureView 只剩上一帧缓冲，画面会冻结在残缺帧上——大色块（蓝色圆盘）留着、小图形（眼睛白条）没了，且下一次随机表情要等 6~14s 才来，看起来就像“永久消失”。
+> 已排除资产问题：逐帧渲染 `lookAround`，末帧眼睛白像素 3686，中性帧 3714，全程都有眼睛（旧资产 `wink` 在 25% 附近是闭眼相 759，新资产已删掉这段动画）。
+> 因此 `IDLE` 一律走 `BallRiveController.toIdle()` 播常驻 `idle` 循环；`stopAll()` 只在资产缺 `idle` 时兜底，`rewindToNeutral()` / `resetToDefault()` 退化为旧路径的兜底。
+
+**摇头联动（`SWAY_SPECS`）**：`click`（左右摆头「右-左-右-左」）与 `lookAround`（右上 30° 摆头「右-左」）播放时，整个小球跟着做同频位移：
+
+- 用**位移**不用旋转——小球本体是整块纯色圆，圆自己旋转几乎看不出来（只有眼睛会歪），而 6% 球径（92dp ≈ 5.5dp）的位移立刻能读出“在摇”；
+- **波形是实测包络，不是正弦**：把资产按秒逐帧渲染（`Animator.scrub()` 的第二个参数单位是**秒**，不是 0~1，写错只会采到片段最前面 1 秒），量「两眼连线倾角」随时间的曲线，减去中性基线、按峰值归一化后等距重采样成 `CLICK_SWAY`（33 点 / 2.5s）与 `LOOK_AROUND_SWAY`（25 点 / 4.0s）。早期版本用 `sin(2π·cycles·p)` 均匀铺满整段，和真实摆头错拍，表现为「先剧烈抖两下、再慢慢摇头」——这就是它被推翻的原因；
+- 实测节奏：`click` 0.45s 摆右 → 0.85s 甩左 → 1.2s 再摆 → 1.5s 再甩，**2.05s 之后完全静止到 2.5s**（所以包络尾部是一串 0，摇晃会自然收手）；`lookAround` 0.6s 内偏到位 → 保持到 3.2s → 0.8s 收回；
+- 符号约定「正 = 与摆头同向（屏幕向右）」，两个数组都是实测倾角取反后的值；`lookAround` 的位移沿 `axisDeg = 30°` 上抬，与它「抬头看」的摆头平面一致；幅度都是 `0.06f`（5%~7% 区间内）；
+- 节拍以包络自带的 `durationMs` 为准，起播后从 `controller.animations.firstOrNull()` 读 `effectiveDurationInSeconds` 存进 `BallRiveController.lastClipDurationMs` 做交叉校验，**相差超过 15% 会打 `Log.w` 提示重跑采样**——美术若改了动画时长，包络必须跟着重采，不能只改毫秒数；
+- **`speed` 会改变实际播放时长，而 `effectiveDurationInSeconds` 不含 speed 倍率**：资产里 `lookAround` 的 `speed = 0.8`，240 帧（4.0s 动画时间）实际要播 **5.0s**，所以 `SwaySpec.durationMs` 填的是**播放**时长（`5_000`），交叉校验用 `durationMs * speed` 去比。`start_thinking` 也是 `speed = 2`（40 帧 → 0.333s），要改动画速度时这两处都要跟着改；
+- 进度在 `graphicsLayer {}` 里读（绘制期读取），每帧只触发重绘不触发重组；片段结束时 `cancelAndJoin()` + `snapTo(0f)` 归零，不会残留偏移。
+
+技术要点与坑：
+
+1. 使用 legacy `RiveAnimationView`（`@Deprecated` 但可用）而非 `app.rive` 新 Compose API —— 新 API 只暴露状态机，无法播放线性动画；
+2. **线性动画被 `stop()` 打断后 Artboard 不会复位属性**，会停在最后一帧：`thinking` 循环停掉会留下“托手”动作、眼睛停在中间帧。控制器用 `poseDirty` 标记姿态残留；
+3. **复位优先靠常驻 `idle` 动画，其次靠倒放，最后才 `reset()`**。已逐帧核对上一版 `.riv`：`idle` 每一帧都是中性姿态；`lookAround` / `click` 的末帧也接近中性姿态；只有 `start_thinking` 的末帧是「钩状眼（看起来像眼睛坏了）+ 抬手」，而它的**首帧才是中性姿态**，并且是唯一同时打了眼睛和抬手骨骼的动画。所以「打断表情」这种偶发场景仍用 `Direction.BACKWARDS` 倒放 `start_thinking` 做过渡（见 `BallRiveController.rewindToNeutral()`），但常态由 idle 收口。**前提是 idle 把每一个会被表情改动过的属性都打了关键帧**（眼睛 + 抬手），否则「思考完直接跳 idle」会残留上一个表情的骨骼值——Rive 线性动画只写有 keyframe 的属性，没打的骨骼沿用上一段动画的末值；
+4. **`controller.animations` 只含「活跃」实例**（已按 rive-android 11.16.3 字节码核对）：oneshot 播完或被 `stop()` 后实例立即移出列表。因此倒放复位**不能**去列表里找之前播过的旧实例（找到的概率为零，会恒退化为 reset() 冻帧 —— 这正是“对话结束/待机动画后小球表情消失”的根因）；正确做法是直接 `play("start_thinking", ONESHOT, BACKWARDS)`，库对不在活跃列表的新实例会自动 `time = endTime` 从末帧起倒放，`play()` 同步返回后再把活跃实例 `time(end * 0.35f)` 跳过抬手静止段；
+5. `RiveAnimationView.reset()` 只能当兜底：`RiveArtboardRenderer.advance()` 在没有任何动画播放时会主动 `stopThread()` 停掉渲染线程，`reset()` 内部是 stop → 重新 `selectArtboard` → start，之后往往只剩一帧能画出来，没画成就会冻在上一帧的残留姿态上（这正是“复位了但眼睛/托手还在”的原因）；另外 `reset()` 选回的是**文件里的第一个 artboard**（可能是空的 `Watermark` 画板），若走到兜底必须手动 `selectArtboard(ARTBOARD_NAME)` 纠正；
+6. 本项目这份 `.riv` 里有一个闲置的 `Watermark` artboard（含 `State Machine 1`），但 `Artboard 1` 上**没有任何状态机**，5 段动画全是线性动画，因此只能走 legacy API；
+7. 小球基准尺寸固定 92dp，切换对话页只做 `graphicsLayer` 缩放：TextureView 尺寸变化会重建 Surface，若此时没有动画在播，容易出现空白/残缺帧；
+8. 文件内动画名若与代码不一致，首次播放时 Logcat 会打印 `AssistantBall: Rive 资源就绪 artboard=... animations=[...] stateMachines=[...]`，据此校准名称。
+
+> 复现/取证工具：`@rive-app/canvas`（高层 API）可以在 Node + Playwright Chromium 里把 `.riv` 的任意帧渲染成 PNG，用来核对首末帧姿态。低层 `@rive-app/canvas-advanced` 2.49 版的 canvas2d 渲染器在无头环境里画不出内容，别用它。
 
 ---
 

@@ -31,7 +31,11 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(appGraph: AppGraph, initialPrompt: String? = null) {
+fun ChatScreen(
+    appGraph: AppGraph,
+    initialPrompt: String? = null,
+    onBack: (() -> Unit)? = null
+) {
     val coroutineScope = rememberCoroutineScope()
     val agentEngine = remember { appGraph.agentEngine }
     val listState = rememberLazyListState()
@@ -105,6 +109,13 @@ fun ChatScreen(appGraph: AppGraph, initialPrompt: String? = null) {
     Scaffold(
         topBar = {
             TopAppBar(
+                navigationIcon = {
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                        }
+                    }
+                },
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
