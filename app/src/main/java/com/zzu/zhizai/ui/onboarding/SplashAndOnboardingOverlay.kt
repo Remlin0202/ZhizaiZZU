@@ -43,12 +43,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.ImageSearch
-import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -215,39 +215,39 @@ fun ZhiyouLauncherEmblemCanvas(
                 brush = Brush.verticalGradient(listOf(containerBgTop, containerBgBottom)),
             )
 
-            // 1. 左下角探头「智友」半身圆球 (108 网格中心 34, 75; 半径 31)
-            val orbCenter = Offset(34f * s + offsetOrigin.x, 75f * s + offsetOrigin.y)
-            val orbRadius = 31f * s
+            // 1. 左下角探头「智友」半身圆球 (108 网格中心 36.2, 73.5; 半径 30.5)
+            val orbCenter = Offset(36.2f * s + offsetOrigin.x, 73.5f * s + offsetOrigin.y)
+            val orbRadius = 30.5f * s
             drawCircle(
                 color = monochromeForeground,
                 radius = orbRadius,
                 center = orbCenter,
             )
 
-            // 2. 智友长弧线弯眼 (精确映射 ic_launcher_foreground.xml 曲线，并随 blinkFraction 自然合眼眨眼)
+            // 2. 智友微弯长眸 (精确映射 ic_launcher_foreground.xml 曲线，并随 blinkFraction 自然合眼眨眼)
             val eyeFillColor = lerp(containerBgTop, containerBgBottom, 0.45f)
             drawCurvedCapsuleEye(
-                start = Offset(42.0f * s + offsetOrigin.x, 55.2f * s + offsetOrigin.y),
-                control = Offset(38.4f * s + offsetOrigin.x, 62.2f * s + offsetOrigin.y),
-                end = Offset(39.1f * s + offsetOrigin.x, 69.8f * s + offsetOrigin.y),
-                strokeWidth = 4.3f * s,
+                start = Offset(39.8f * s + offsetOrigin.x, 56.2f * s + offsetOrigin.y),
+                control = Offset(40.6f * s + offsetOrigin.x, 62.7f * s + offsetOrigin.y),
+                end = Offset(39.5f * s + offsetOrigin.x, 69.2f * s + offsetOrigin.y),
+                strokeWidth = 4.16f * s,
                 openScale = 1f - 0.86f * blinkFraction.coerceIn(0f, 1f),
                 color = eyeFillColor,
             )
             drawCurvedCapsuleEye(
-                start = Offset(51.6f * s + offsetOrigin.x, 52.8f * s + offsetOrigin.y),
-                control = Offset(47.9f * s + offsetOrigin.x, 60.2f * s + offsetOrigin.y),
-                end = Offset(48.7f * s + offsetOrigin.x, 68.2f * s + offsetOrigin.y),
-                strokeWidth = 4.5f * s,
+                start = Offset(48.7f * s + offsetOrigin.x, 55.0f * s + offsetOrigin.y),
+                control = Offset(49.6f * s + offsetOrigin.x, 61.6f * s + offsetOrigin.y),
+                end = Offset(48.4f * s + offsetOrigin.x, 68.2f * s + offsetOrigin.y),
+                strokeWidth = 4.26f * s,
                 openScale = 1f - 0.86f * blinkFraction.coerceIn(0f, 1f),
                 color = eyeFillColor,
             )
 
-            // 3. 仰望视线方向的 AI 四芒星 (56.5, 34.5)
+            // 3. 仰望视线方向的 AI 四芒星 (56.5, 35.0)
             val starScale = sparkleScale.coerceAtLeast(0f)
             if (starScale > 0.01f) {
                 val cx = 56.5f * s + offsetOrigin.x
-                val cy = 34.5f * s + offsetOrigin.y
+                val cy = 35.0f * s + offsetOrigin.y
                 val r = 4.8f * s * starScale
                 val starPath = Path().apply {
                     moveTo(cx, cy - r)
@@ -264,37 +264,37 @@ fun ZhiyouLauncherEmblemCanvas(
             val reveal = zzuReveal.coerceIn(0f, 1f)
             if (reveal > 0.01f) {
                 val stroke = Stroke(
-                    width = 2.8f * s,
+                    width = 2.7f * s,
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round,
                 )
                 val z1 = Path().apply {
-                    moveTo(70.8f * s + offsetOrigin.x, 33.5f * s + offsetOrigin.y)
-                    lineTo(78.8f * s + offsetOrigin.x, 33.5f * s + offsetOrigin.y)
-                    lineTo(70.8f * s + offsetOrigin.x, 42.0f * s + offsetOrigin.y)
-                    lineTo(78.8f * s + offsetOrigin.x, 42.0f * s + offsetOrigin.y)
+                    moveTo(71.8f * s + offsetOrigin.x, 33.5f * s + offsetOrigin.y)
+                    lineTo(79.3f * s + offsetOrigin.x, 33.5f * s + offsetOrigin.y)
+                    lineTo(71.8f * s + offsetOrigin.x, 41.5f * s + offsetOrigin.y)
+                    lineTo(79.3f * s + offsetOrigin.x, 41.5f * s + offsetOrigin.y)
                 }
                 val z2 = Path().apply {
-                    moveTo(70.8f * s + offsetOrigin.x, 47.0f * s + offsetOrigin.y)
-                    lineTo(78.8f * s + offsetOrigin.x, 47.0f * s + offsetOrigin.y)
-                    lineTo(70.8f * s + offsetOrigin.x, 55.5f * s + offsetOrigin.y)
-                    lineTo(78.8f * s + offsetOrigin.x, 55.5f * s + offsetOrigin.y)
+                    moveTo(71.8f * s + offsetOrigin.x, 46.8f * s + offsetOrigin.y)
+                    lineTo(79.3f * s + offsetOrigin.x, 46.8f * s + offsetOrigin.y)
+                    lineTo(71.8f * s + offsetOrigin.x, 54.8f * s + offsetOrigin.y)
+                    lineTo(79.3f * s + offsetOrigin.x, 54.8f * s + offsetOrigin.y)
                 }
                 val uLetter = Path().apply {
-                    moveTo(70.8f * s + offsetOrigin.x, 60.5f * s + offsetOrigin.y)
-                    lineTo(70.8f * s + offsetOrigin.x, 65.5f * s + offsetOrigin.y)
+                    moveTo(71.8f * s + offsetOrigin.x, 60.2f * s + offsetOrigin.y)
+                    lineTo(71.8f * s + offsetOrigin.x, 64.5f * s + offsetOrigin.y)
                     arcTo(
                         rect = Rect(
-                            left = 70.8f * s + offsetOrigin.x,
-                            top = 61.5f * s + offsetOrigin.y,
-                            right = 78.8f * s + offsetOrigin.x,
-                            bottom = 69.5f * s + offsetOrigin.y,
+                            left = 71.8f * s + offsetOrigin.x,
+                            top = 60.75f * s + offsetOrigin.y,
+                            right = 79.3f * s + offsetOrigin.x,
+                            bottom = 68.25f * s + offsetOrigin.y,
                         ),
                         startAngleDegrees = 180f,
                         sweepAngleDegrees = -180f,
                         forceMoveTo = false,
                     )
-                    lineTo(78.8f * s + offsetOrigin.x, 60.5f * s + offsetOrigin.y)
+                    lineTo(79.3f * s + offsetOrigin.x, 60.2f * s + offsetOrigin.y)
                 }
 
                 drawPartialStrokePath(z1, segmentProgress(reveal, 0.0f, 0.42f), monochromeForeground, stroke)
@@ -730,7 +730,7 @@ fun OnboardingTutorialOverlay(
                                 ),
                             ) {
                                 Icon(
-                                    Icons.Rounded.Login,
+                                    Icons.AutoMirrored.Rounded.Login,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
                                 )
