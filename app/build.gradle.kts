@@ -1,4 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.File
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -17,16 +19,38 @@ android {
         applicationId = "com.zzu.zhizai"
         minSdk = 31
         targetSdk = 34
-        // 1.1.0-beta 上游声明的是 2；这里提到 5 是为了能直接覆盖安装此前发出去的
-        // 1.0.1-alpha（versionCode 4）调试包，否则系统会拒装（INSTALL_FAILED_VERSION_DOWNGRADE）。
-        versionCode = 5
-        versionName = "1.1.0-beta2"
+        versionCode = 6
+        versionName = "1.1.0-beta3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val signingPropsFile = listOf(
+        rootProject.file("keystore.properties"),
+        File("/mnt/d/Files/AGENTS/zhizai-signing/keystore.properties"),
+        File("D:/Files/AGENTS/zhizai-signing/keystore.properties"),
+    ).firstOrNull { it.exists() }
+    val signingProps = signingPropsFile?.let { file ->
+        Properties().apply { file.inputStream().use(::load) }
+    }
+
+    signingConfigs {
+        if (signingPropsFile != null && signingProps != null) {
+            create("release") {
+                val rawStoreFile = signingProps.getProperty("storeFile")
+                val resolvedStore = File(rawStoreFile).takeIf { it.isAbsolute && it.exists() }
+                    ?: File(signingPropsFile.parentFile, rawStoreFile)
+                storeFile = resolvedStore
+                storePassword = signingProps.getProperty("storePassword")
+                keyAlias = signingProps.getProperty("keyAlias")
+                keyPassword = signingProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

@@ -53,6 +53,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import com.zzu.zhizai.ui.components.DockLayoutMode
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,8 +66,11 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -655,7 +659,108 @@ internal fun sampleSwayOffsetRatio(mood: BallMood, progress: Float): Offset {
 }
 
 /**
- * 轻量同源低饱和“智友”头像，供 3/4 悬浮窗标题栏或消息头展示，严格遵循壁纸 Material You 色板。
+ * 与 Rive 实体伴侣球同源的纯矢量绘图：深调护盾球体 + 同源浅色外环 + 标志性微弯白色长眸。
+ * 用于悬浮窗顶栏头像、引导演练小球以及 Rive 兜底状态，确保全应用形象一致。
+ */
+internal fun DrawScope.drawCompanionOrb(
+    primaryColor: Color,
+    primaryContainerColor: Color,
+    orbRadius: Float,
+    center: Offset = Offset(size.width / 2f, size.height / 2f),
+    eyeOpenFraction: Float = 1f,
+    eyeShiftXFraction: Float = 0f,
+    showRimGlow: Boolean = true,
+) {
+    val deepCore = lerp(primaryColor, Color(0xFF10141B), 0.42f)
+    val midCore = lerp(primaryColor, Color(0xFF171D28), 0.24f)
+    val highlight = lerp(primaryColor, primaryContainerColor, 0.20f)
+    val rimTint = lerp(primaryColor, primaryContainerColor, 0.48f)
+
+    if (showRimGlow) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.70f to primaryContainerColor.copy(alpha = 0.34f),
+                    1.00f to Color.Transparent,
+                ),
+                center = center,
+                radius = orbRadius * 1.16f,
+            ),
+            radius = orbRadius * 1.16f,
+            center = center,
+        )
+    }
+
+    drawCircle(
+        brush = Brush.radialGradient(
+            colorStops = arrayOf(
+                0.00f to highlight,
+                0.55f to midCore,
+                1.00f to deepCore,
+            ),
+            center = Offset(center.x - orbRadius * 0.25f, center.y - orbRadius * 0.25f),
+            radius = orbRadius * 1.38f,
+        ),
+        radius = orbRadius,
+        center = center,
+    )
+
+    val rimStroke = (orbRadius * 0.085f).coerceAtLeast(1.1f)
+    drawCircle(
+        color = rimTint.copy(alpha = 0.65f),
+        radius = orbRadius - rimStroke * 0.4f,
+        center = center,
+        style = Stroke(width = rimStroke),
+    )
+
+    // 对齐实拍图 Rive 常驻中性表情：两道微向上斜的白色微弧长眸（无多余面部块）
+    val openScale = eyeOpenFraction.coerceIn(0.18f, 1f)
+    val shiftX = orbRadius * eyeShiftXFraction
+    val strokeW = (orbRadius * 0.145f).coerceAtLeast(1.6f)
+    val eyeStroke = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+    fun drawCurvedEye(
+        startRelX: Float,
+        startRelY: Float,
+        ctrlRelX: Float,
+        ctrlRelY: Float,
+        endRelX: Float,
+        endRelY: Float,
+    ) {
+        val sx = center.x + shiftX + orbRadius * startRelX
+        val sy = center.y + orbRadius * startRelY
+        val cx = center.x + shiftX + orbRadius * ctrlRelX
+        val cy = center.y + orbRadius * ctrlRelY
+        val ex = center.x + shiftX + orbRadius * endRelX
+        val ey = center.y + orbRadius * endRelY
+        val midY = 0.25f * sy + 0.50f * cy + 0.25f * ey
+        val p = Path().apply {
+            moveTo(sx, midY + (sy - midY) * openScale)
+            quadraticTo(cx, midY + (cy - midY) * openScale, ex, midY + (ey - midY) * openScale)
+        }
+        drawPath(path = p, color = Color(0xFFF7FAFF), style = eyeStroke)
+    }
+
+    drawCurvedEye(
+        startRelX = -0.18f,
+        startRelY = -0.28f,
+        ctrlRelX = -0.22f,
+        ctrlRelY = -0.09f,
+        endRelX = -0.10f,
+        endRelY = 0.10f,
+    )
+    drawCurvedEye(
+        startRelX = 0.13f,
+        startRelY = -0.32f,
+        ctrlRelX = 0.09f,
+        ctrlRelY = -0.13f,
+        endRelX = 0.21f,
+        endRelY = 0.06f,
+    )
+}
+
+/**
+ * 轻量同源“智友”头像，与实体 Rive 伴侣球保持完全一致，严格遵循壁纸 Material You 色板。
  */
 @Composable
 fun ZhiyouMiniAvatar(
@@ -663,42 +768,16 @@ fun ZhiyouMiniAvatar(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val bodyHi = remember(scheme.primary, scheme.surface) { lerp(scheme.primary, scheme.surface, 0.25f) }
-    val bodyLo = remember(scheme.primary) { lerp(scheme.primary, Color(0xFF14181F), 0.32f) }
-    val visorColor = remember(scheme.primary) { lerp(scheme.primary, Color(0xFF0E131B), 0.74f) }
-
-    Canvas(modifier = modifier.size(size)) {
-        val c = Offset(this.size.width / 2f, this.size.height / 2f)
-        val r = this.size.minDimension * 0.44f
-        drawCircle(color = scheme.primaryContainer.copy(alpha = 0.85f), radius = this.size.minDimension * 0.5f, center = c)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(bodyHi, scheme.primary, bodyLo),
-                center = Offset(c.x - r * 0.25f, c.y - r * 0.25f),
-                radius = r * 1.4f,
-            ),
-            radius = r,
-            center = c,
-        )
-        drawRoundRect(
-            color = visorColor.copy(alpha = 0.90f),
-            topLeft = Offset(c.x - r * 0.64f, c.y - r * 0.36f),
-            size = Size(r * 1.28f, r * 0.74f),
-            cornerRadius = CornerRadius(r * 0.37f, r * 0.37f),
-        )
-        val eyeW = r * 0.20f
-        val eyeH = r * 0.28f
-        drawRoundRect(
-            color = Color.White,
-            topLeft = Offset(c.x - r * 0.28f - eyeW / 2f, c.y - r * 0.04f - eyeH / 2f),
-            size = Size(eyeW, eyeH),
-            cornerRadius = CornerRadius(eyeW / 2f, eyeW / 2f),
-        )
-        drawRoundRect(
-            color = Color.White,
-            topLeft = Offset(c.x + r * 0.28f - eyeW / 2f, c.y - r * 0.04f - eyeH / 2f),
-            size = Size(eyeW, eyeH),
-            cornerRadius = CornerRadius(eyeW / 2f, eyeW / 2f),
+    Canvas(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape),
+    ) {
+        drawCompanionOrb(
+            primaryColor = scheme.primary,
+            primaryContainerColor = scheme.primaryContainer,
+            orbRadius = this.size.minDimension * 0.45f,
+            showRimGlow = false,
         )
     }
 }
@@ -724,7 +803,10 @@ fun AssistantBallOverlay(
     pendingReminder: String?,
     containerSize: IntSize,
     modifier: Modifier = Modifier,
+    externalVisibilityAlpha: Float = 1f,
+    skipAppearAnimation: Boolean = false,
     onOrbCenterInWindow: (Offset) -> Unit = {},
+    onOrbVisualSizePx: (Float) -> Unit = {},
     onReminderTap: () -> Unit = {},
     onTap: () -> Unit,
 ) {
@@ -741,7 +823,9 @@ fun AssistantBallOverlay(
     var clickNonce by remember { mutableIntStateOf(0) }
     var resumeNonce by remember { mutableIntStateOf(0) }
     val dragOffset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
-    var appeared by remember { mutableStateOf(false) }
+    var appeared by remember { mutableStateOf(skipAppearAnimation) }
+    val clampedExternalAlpha = externalVisibilityAlpha.coerceIn(0f, 1f)
+    val latestExternalAlpha by rememberUpdatedState(clampedExternalAlpha)
 
     val swayPhase = remember { Animatable(0f, Float.VectorConverter) }
 
@@ -849,9 +933,13 @@ fun AssistantBallOverlay(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(Unit) {
-        delay(100)
-        appeared = true
+    LaunchedEffect(skipAppearAnimation) {
+        if (skipAppearAnimation) {
+            appeared = true
+        } else if (!appeared) {
+            delay(100)
+            appeared = true
+        }
     }
 
     val navBottomPx = WindowInsets.navigationBars.getBottom(density)
@@ -967,9 +1055,10 @@ fun AssistantBallOverlay(
         }
     }
 
-    // 气泡优先级：后台任务完成提醒 > 思考中进度状态
-    val showReminderPill = !pendingReminder.isNullOrBlank() && !chatOpen && appeared
+    // 气泡优先级：后台任务完成提醒 > 思考中进度状态（片头飞落尚未就位前暂不弹出）
+    val showReminderPill = !pendingReminder.isNullOrBlank() && !chatOpen && appeared && clampedExternalAlpha > 0.92f
     val bubbleText = when {
+        clampedExternalAlpha <= 0.92f -> null
         showReminderPill -> pendingReminder
         isThinking && !chatOpen && agentStatus.isNotBlank() -> agentStatus
         else -> null
@@ -1069,6 +1158,7 @@ fun AssistantBallOverlay(
                             pos.y + coords.size.height / 2f,
                         )
                     )
+                    onOrbVisualSizePx(coords.size.width * placement.restingScale * 0.90f)
                 }
                 .semantics {
                     contentDescription = "智能伙伴智友"
@@ -1084,7 +1174,7 @@ fun AssistantBallOverlay(
                     val finalScale = appearScale * animatedRestingScale * breathScale
                     scaleX = finalScale * pressSquishX.value
                     scaleY = finalScale * pressSquishY.value
-                    alpha = appearScale * animatedRestingAlpha
+                    alpha = appearScale * animatedRestingAlpha * clampedExternalAlpha
 
                     val floatX = cos(ambientAngle * 0.5f) * 0.9.dp.toPx() * calmWeight
                     val floatY = sin(ambientAngle) * 2.2.dp.toPx() * calmWeight
@@ -1137,7 +1227,27 @@ fun AssistantBallOverlay(
                                         setRiveResource(resId = R.raw.assistant_ball, autoplay = false)
                                     }.onFailure { Log.e(TAG, "加载 Rive 资源失败", it) }
                                 }
+                                visibility = if (latestExternalAlpha > 0.005f) {
+                                    android.view.View.VISIBLE
+                                } else {
+                                    android.view.View.INVISIBLE
+                                }
+                                alpha = latestExternalAlpha
                                 controller.bind(this, coroutineScope)
+                            }
+                        },
+                        update = { view ->
+                            val targetAlpha = clampedExternalAlpha
+                            val targetVis = if (targetAlpha > 0.005f) {
+                                android.view.View.VISIBLE
+                            } else {
+                                android.view.View.INVISIBLE
+                            }
+                            if (view.visibility != targetVis) {
+                                view.visibility = targetVis
+                            }
+                            if (kotlin.math.abs(view.alpha - targetAlpha) > 0.005f) {
+                                view.alpha = targetAlpha
                             }
                         },
                         onRelease = { controller.release() },
@@ -1167,6 +1277,7 @@ fun AssistantBallOverlay(
                         if (chatOpen) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            if (latestExternalAlpha < 0.95f) return@awaitEachGesture
                             coroutineScope.launch { pressSquishX.animateTo(1.09f, tween(90)) }
                             coroutineScope.launch { pressSquishY.animateTo(0.89f, tween(90)) }
                             var dragged = false
@@ -1344,9 +1455,6 @@ private fun FallbackMascotOrb(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val bodyHi = remember(scheme.primary, scheme.surface) { lerp(scheme.primary, scheme.surface, 0.24f) }
-    val bodyLo = remember(scheme.primary) { lerp(scheme.primary, Color(0xFF14181F), 0.32f) }
-
     val infinite = rememberInfiniteTransition(label = "fallbackOrb")
     val pulse by infinite.animateFloat(
         initialValue = 0f,
@@ -1369,35 +1477,21 @@ private fun FallbackMascotOrb(
 
     Canvas(modifier = modifier) {
         val center = Offset(size.width / 2f, size.height / 2f + bob.dp.toPx())
-        val radius = size.minDimension * 0.36f
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(bodyHi, scheme.primary, bodyLo),
-                center = Offset(center.x - radius * 0.28f, center.y - radius * 0.28f),
-                radius = radius * 1.4f,
-            ),
-            radius = radius,
-            center = center,
-        )
-        val eyeOffsetX = radius * 0.30f + if (mood == BallMood.LOOK_AROUND) radius * 0.10f else 0f
-        val eyeY = center.y - radius * 0.06f
-        val eyeH = when {
-            isThinking -> radius * 0.14f
-            mood == BallMood.CLICK -> radius * 0.18f
-            else -> radius * (0.28f - 0.06f * pulse)
+        val radius = size.minDimension * 0.42f
+        val eyeOpen = when {
+            isThinking -> 0.55f
+            mood == BallMood.CLICK -> 0.65f
+            else -> 1f - 0.14f * pulse
         }
-        val eyeW = radius * 0.14f
-        drawRoundRect(
-            color = Color.White,
-            topLeft = Offset(center.x - eyeOffsetX - eyeW / 2f, eyeY - eyeH / 2f),
-            size = Size(eyeW, eyeH),
-            cornerRadius = CornerRadius(eyeW / 2f, eyeW / 2f),
-        )
-        drawRoundRect(
-            color = Color.White,
-            topLeft = Offset(center.x + eyeOffsetX - eyeW / 2f, eyeY - eyeH / 2f),
-            size = Size(eyeW, eyeH),
-            cornerRadius = CornerRadius(eyeW / 2f, eyeW / 2f),
+        val eyeShift = if (mood == BallMood.LOOK_AROUND) 0.10f else 0f
+        drawCompanionOrb(
+            primaryColor = scheme.primary,
+            primaryContainerColor = scheme.primaryContainer,
+            orbRadius = radius,
+            center = center,
+            eyeOpenFraction = eyeOpen,
+            eyeShiftXFraction = eyeShift,
+            showRimGlow = false,
         )
         if (isThinking) {
             val handAngle = -20f + 16f * pulse

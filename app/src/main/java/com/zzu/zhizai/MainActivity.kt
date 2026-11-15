@@ -10,10 +10,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,6 +55,7 @@ import com.zzu.zhizai.ui.assistant.OrbAvoidMode
 import com.zzu.zhizai.ui.components.DockLayoutMode
 import com.zzu.zhizai.ui.components.DockTab
 import com.zzu.zhizai.ui.components.FloatingDockOverlay
+import com.zzu.zhizai.ui.onboarding.DailySplashTransition
 import com.zzu.zhizai.ui.onboarding.FirstLaunchSplashOverlay
 import com.zzu.zhizai.ui.onboarding.OnboardingTutorialOverlay
 import com.zzu.zhizai.ui.screens.CasLoginDialog
@@ -91,6 +96,25 @@ internal fun computePredictiveBackVisual(
         translationY = touchDeltaY.coerceIn(-48f, 48f) * p,
         alpha = 1f - 0.10f * p,
     )
+}
+
+/**
+ * 进程级冷启动标记：仅在应用进程真正冷启动的首次进入播放片头动画；
+ * 返回桌面后再次点开、通知回跳或配置变更（进程仍在后台）不重复播放片头，避免阻塞操作。
+ */
+internal object ProcessLaunchState {
+    @Volatile
+    private var coldSplashConsumed = false
+
+    fun consumeColdLaunchSplash(): Boolean {
+        if (coldSplashConsumed) return false
+        coldSplashConsumed = true
+        return true
+    }
+
+    fun resetForTest() {
+        coldSplashConsumed = false
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -134,16 +158,29 @@ fun MainAppScaffold(appGraph: AppGraph) {
     var autoSendInitial by remember { mutableStateOf(false) }
 
     val initialOnboardingCompleted = remember(appGraph) { uiPrefs.onboardingCompleted }
-    var showIntroSplash by remember { mutableStateOf(true) }
+    val coldLaunchSplash = remember { ProcessLaunchState.consumeColdLaunchSplash() }
+    var showIntroSplash by remember { mutableStateOf(coldLaunchSplash) }
     var splashIsFullIntro by remember { mutableStateOf(!initialOnboardingCompleted) }
-    var showOnboardingTutorial by remember { mutableStateOf(false) }
+    var showOnboardingTutorial by remember { mutableStateOf(!initialOnboardingCompleted && !coldLaunchSplash) }
     var onboardingStep by remember { mutableIntStateOf(0) }
     var showCasDialogAfterOnboarding by remember { mutableStateOf(false) }
-    val blockingIntroActive = showIntroSplash || showOnboardingTutorial
+    var dailySplashTransition by remember(splashIsFullIntro, showIntroSplash) {
+        mutableStateOf(
+            if (showIntroSplash && !splashIsFullIntro) {
+                DailySplashTransition.Initial
+            } else {
+                DailySplashTransition.Settled
+            },
+        )
+    }
+    val dailyIntroActive = showIntroSplash && !splashIsFullIntro
+    val blockingIntroActive = (showIntroSplash && splashIsFullIntro) || showOnboardingTutorial ||
+        (dailyIntroActive && dailySplashTransition.backdropAlpha > 0.45f)
 
     var dockWidthPx by remember { mutableIntStateOf(0) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var orbCenterInWindow by remember { mutableStateOf(Offset.Zero) }
+    var orbVisualSizePx by remember { mutableFloatStateOf(0f) }
 
     // 根级滚动监测：滚动中「智友」伴侣球自动半贴边让位，停稳 850ms 后丝滑回位
     var scrollPulse by remember { mutableLongStateOf(0L) }
@@ -318,12 +355,12 @@ fun MainAppScaffold(appGraph: AppGraph) {
     val reserveTopOrbSpace = uiPrefs.orbTopSafeMode && !assistantOpen
     val tabReserveTopOrbSpace = reserveTopOrbSpace && uiPrefs.dockLayout != DockLayoutMode.RIGHT_VERTICAL
     val leftDockInset by animateDpAsState(
-        targetValue = if (activeSubpage == null && uiPrefs.dockLayout == DockLayoutMode.LEFT_VERTICAL) 56.dp else 0.dp,
+        targetValue = if (activeSubpage == null && uiPrefs.dockLayout == DockLayoutMode.LEFT_VERTICAL) 58.dp else 0.dp,
         animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "leftDockInset",
     )
     val rightDockInset by animateDpAsState(
-        targetValue = if (activeSubpage == null && uiPrefs.dockLayout == DockLayoutMode.RIGHT_VERTICAL) 56.dp else 0.dp,
+        targetValue = if (activeSubpage == null && uiPrefs.dockLayout == DockLayoutMode.RIGHT_VERTICAL) 58.dp else 0.dp,
         animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "rightDockInset",
     )
@@ -346,7 +383,12 @@ fun MainAppScaffold(appGraph: AppGraph) {
                 .fillMaxSize()
                 .nestedScroll(nestedScrollDetector)
                 .graphicsLayer {
-                    if (!assistantOpen && backProgress > 0.001f) {
+                    if (dailyIntroActive) {
+                        alpha = dailySplashTransition.homeContentAlpha
+                        scaleX = dailySplashTransition.homeContentScale
+                        scaleY = dailySplashTransition.homeContentScale
+                        translationY = dailySplashTransition.homeContentOffsetDp.dp.toPx()
+                    } else if (!assistantOpen && backProgress > 0.001f) {
                         scaleX = pageBackVisual.scale
                         scaleY = pageBackVisual.scale
                         translationX = containerSize.width * pageBackVisual.translationXFactor
@@ -403,9 +445,9 @@ fun MainAppScaffold(appGraph: AppGraph) {
             }
         }
 
-        // 悬浮胶囊三核 Dock（支持底部居中/底右/竖直靠右/竖直靠左；二级详情页或AI浮窗时自动隐退）
+        // 悬浮胶囊三核 Dock（支持底部居中/底右/竖直靠右/竖直靠左；日常二次启动随幕布透出渐入）
         FloatingDockOverlay(
-            visible = activeSubpage == null && !assistantOpen && !blockingIntroActive,
+            visible = activeSubpage == null && !assistantOpen && !showOnboardingTutorial && (!showIntroSplash || dailyIntroActive),
             selectedTab = selectedTab,
             dockLayout = uiPrefs.dockLayout,
             reserveCenterBuddySlot = !uiPrefs.orbTopSafeMode,
@@ -415,11 +457,18 @@ fun MainAppScaffold(appGraph: AppGraph) {
             },
             onCycleDockLayout = cycleDockLayout,
             onDockWidthChanged = { dockWidthPx = it },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    if (dailyIntroActive) {
+                        alpha = dailySplashTransition.dockAlpha
+                    }
+                },
         )
 
-        // 「智友」自动取色防遮挡伴侣球（含后台完成后主动提醒气泡；片头/引导浮层开启时暂缓挂载以避免 TextureView 穿透）
-        if (!blockingIntroActive) {
+        // 「智友」伴侣球：完整初次引导期暂缓挂载，日常启动期先隐形预定位再平滑接管飞行落点
+        val mountAssistantBall = !showOnboardingTutorial && (!showIntroSplash || dailyIntroActive)
+        if (mountAssistantBall) {
             AssistantBallOverlay(
                 appGraph = appGraph,
                 chatOpen = assistantOpen,
@@ -430,7 +479,10 @@ fun MainAppScaffold(appGraph: AppGraph) {
                 inSubpage = activeSubpage != null,
                 pendingReminder = pendingReminder,
                 containerSize = containerSize,
+                externalVisibilityAlpha = if (dailyIntroActive) dailySplashTransition.targetOrbAlpha else 1f,
+                skipAppearAnimation = !splashIsFullIntro,
                 onOrbCenterInWindow = { center -> orbCenterInWindow = center },
+                onOrbVisualSizePx = { sizePx -> orbVisualSizePx = sizePx },
                 onReminderTap = openMorphPlain,
                 onTap = openMorphPlain,
             )
@@ -463,7 +515,15 @@ fun MainAppScaffold(appGraph: AppGraph) {
             },
         )
 
-        if (showOnboardingTutorial) {
+        AnimatedVisibility(
+            visible = showOnboardingTutorial,
+            enter = fadeIn(tween(160)) + scaleIn(
+                animationSpec = tween(320, easing = FastOutSlowInEasing),
+                initialScale = 0.97f,
+            ),
+            exit = fadeOut(tween(220, easing = FastOutSlowInEasing)),
+            label = "onboardingTutorialVisibility",
+        ) {
             OnboardingTutorialOverlay(
                 currentStep = onboardingStep,
                 currentDockLayout = uiPrefs.dockLayout,
@@ -477,6 +537,16 @@ fun MainAppScaffold(appGraph: AppGraph) {
         if (showIntroSplash) {
             FirstLaunchSplashOverlay(
                 isFullIntro = splashIsFullIntro,
+                targetOrbCenterInWindow = orbCenterInWindow,
+                targetOrbSizePx = orbVisualSizePx,
+                onDailyTransitionUpdate = { transition ->
+                    dailySplashTransition = transition
+                },
+                onBeginExitToOnboarding = {
+                    if (splashIsFullIntro) {
+                        showOnboardingTutorial = true
+                    }
+                },
                 onComplete = {
                     showIntroSplash = false
                     if (splashIsFullIntro) {

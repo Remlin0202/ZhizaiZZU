@@ -20,6 +20,7 @@ import com.zzu.zhizai.ui.assistant.computeOrbPlacement
 import com.zzu.zhizai.ui.assistant.cubicEaseInOut
 import com.zzu.zhizai.ui.assistant.sampleSwayOffsetRatio
 import com.zzu.zhizai.ui.assistant.snapHorizontalEdgeOffset
+import com.zzu.zhizai.ui.onboarding.computeDailySplashTransition
 import com.zzu.zhizai.ui.onboarding.computeSplashChoreography
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
@@ -354,5 +355,59 @@ class AssistantBallAndAgentStateTest {
         assertEquals(0f, settled.headBobDp, 0.001f)
         assertEquals(1f, settled.titleAlpha, 0.001f)
         assertEquals(0f, settled.titleOffsetDp, 0.001f)
+    }
+
+    @Test
+    fun `daily splash transition starts solid wakes with blink and flies orb onto settled home`() {
+        val frame0 = computeDailySplashTransition(0f)
+        assertEquals(1f, frame0.backdropAlpha, 0.001f)
+        assertEquals(1f, frame0.emblemAlpha, 0.001f)
+        assertEquals(1f, frame0.emblemScale, 0.001f)
+        assertEquals(0f, frame0.flightFraction, 0.001f)
+        assertEquals(0f, frame0.homeContentAlpha, 0.001f)
+        assertEquals(0f, frame0.targetOrbAlpha, 0.001f)
+
+        val wakePeak = computeDailySplashTransition(0.10f)
+        assertEquals(1f, wakePeak.backdropAlpha, 0.001f)
+        assertTrue(wakePeak.blinkFraction > 0.95f)
+        assertTrue(wakePeak.emblemScale > 1.04f)
+        assertTrue(wakePeak.haloAlpha > 0.25f)
+        assertEquals(0f, wakePeak.flightFraction, 0.001f)
+
+        val midFlight = computeDailySplashTransition(0.55f)
+        assertTrue(midFlight.flightFraction in 0.4f..0.9f)
+        assertTrue(midFlight.arcLiftDp < -5f)
+        assertTrue(midFlight.cornerRadiusRatio > 0.35f)
+        assertTrue(midFlight.extrasAlpha < 0.05f)
+        assertTrue(midFlight.backdropAlpha < 0.65f)
+        assertTrue(midFlight.homeContentAlpha > 0.1f)
+
+        val crossDissolve = computeDailySplashTransition(0.86f)
+        assertTrue(crossDissolve.targetOrbAlpha > 0.4f)
+        assertTrue(crossDissolve.emblemAlpha > 0.4f)
+        assertTrue(crossDissolve.emblemAlpha + crossDissolve.targetOrbAlpha >= 0.95f)
+
+        val settled = computeDailySplashTransition(1.0f)
+        assertEquals(0f, settled.backdropAlpha, 0.001f)
+        assertEquals(0f, settled.emblemAlpha, 0.001f)
+        assertEquals(0.50f, settled.cornerRadiusRatio, 0.001f)
+        assertEquals(1f, settled.flightFraction, 0.001f)
+        assertEquals(0f, settled.arcLiftDp, 0.01f)
+        assertEquals(1f, settled.homeContentAlpha, 0.001f)
+        assertEquals(1f, settled.homeContentScale, 0.001f)
+        assertEquals(0f, settled.homeContentOffsetDp, 0.001f)
+        assertEquals(1f, settled.dockAlpha, 0.001f)
+        assertEquals(1f, settled.targetOrbAlpha, 0.001f)
+    }
+
+    @Test
+    fun `process launch state plays cold start splash once and skips warm activity reopens`() {
+        ProcessLaunchState.resetForTest()
+        assertTrue(ProcessLaunchState.consumeColdLaunchSplash())
+        assertFalse(ProcessLaunchState.consumeColdLaunchSplash())
+        assertFalse(ProcessLaunchState.consumeColdLaunchSplash())
+
+        ProcessLaunchState.resetForTest()
+        assertTrue(ProcessLaunchState.consumeColdLaunchSplash())
     }
 }

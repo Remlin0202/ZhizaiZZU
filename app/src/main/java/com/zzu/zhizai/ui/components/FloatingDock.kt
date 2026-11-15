@@ -73,24 +73,24 @@ enum class DockLayoutMode(
     val description: String,
 ) {
     BOTTOM_CENTER(
-        label = "底部居中悬浮",
+        label = "底部居中",
         shortBadge = "居中",
-        description = "横向胶囊居中悬浮于手势小白条上方，保留右侧「智友」伴侣位",
+        description = "导航条放在底部正中，右下角留给智友",
     ),
     BOTTOM_RIGHT(
-        label = "底部靠右单手",
+        label = "底部靠右",
         shortBadge = "底右",
-        description = "横向胶囊右移贴近右手拇指热区，「智友」自动让位至左侧",
+        description = "贴近右手大拇指，智友会自动让到左边",
     ),
     RIGHT_VERTICAL(
-        label = "竖直靠右单手",
+        label = "右侧竖排",
         shortBadge = "竖右",
-        description = "竖向三核胶囊立于右缘拇指弧区，上方留白防遮挡、下方留给「智友」",
+        description = "贴在屏幕右边，右手单手很好按",
     ),
     LEFT_VERTICAL(
-        label = "竖直靠左单手",
+        label = "左侧竖排",
         shortBadge = "竖左",
-        description = "竖向三核胶囊立于左缘左手拇指弧区，与右下角「智友」左右平衡",
+        description = "贴在屏幕左边，左手单手更好按",
     );
 
     val isVertical: Boolean
@@ -273,15 +273,15 @@ private fun VerticalEdgeDockOverlay(
             ),
     ) {
         Surface(
-            shape = RoundedCornerShape(27.dp),
+            shape = RoundedCornerShape(28.dp),
             color = scheme.surface.copy(alpha = 0.94f),
-            tonalElevation = 4.dp,
+            tonalElevation = 0.dp,
             shadowElevation = 10.dp,
-            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.85f)),
-            modifier = Modifier.width(54.dp),
+            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.8f)),
+            modifier = Modifier.width(56.dp),
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp),
+                modifier = Modifier.padding(5.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -333,7 +333,7 @@ private fun DockTabPill(
         label = "dockPillInk",
     )
 
-    val pillShape = if (vertical) RoundedCornerShape(18.dp) else RoundedCornerShape(999.dp)
+    val pillShape = if (vertical) RoundedCornerShape(23.dp) else RoundedCornerShape(999.dp)
     Box(
         modifier = Modifier
             .then(if (vertical) Modifier.fillMaxWidth() else Modifier)
@@ -402,10 +402,15 @@ private fun DockLayoutCycleChip(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val chipShape = if (vertical) {
+        RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 23.dp, bottomEnd = 23.dp)
+    } else {
+        CircleShape
+    }
     Box(
         modifier = Modifier
-            .then(if (vertical) Modifier.width(38.dp).height(26.dp) else Modifier.size(28.dp))
-            .clip(CircleShape)
+            .then(if (vertical) Modifier.width(46.dp).height(36.dp) else Modifier.size(34.dp))
+            .clip(chipShape)
             .background(scheme.surfaceVariant.copy(alpha = 0.55f))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,

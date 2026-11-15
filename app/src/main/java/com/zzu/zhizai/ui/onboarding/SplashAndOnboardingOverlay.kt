@@ -3,6 +3,7 @@ package com.zzu.zhizai.ui.onboarding
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -65,6 +66,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -85,6 +87,9 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -93,6 +98,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zzu.zhizai.ui.assistant.ZhiyouMiniAvatar
 import com.zzu.zhizai.ui.components.DockLayoutMode
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -107,7 +113,38 @@ internal data class SplashChoreography(
     val headBobDp: Float,
     val titleAlpha: Float,
     val titleOffsetDp: Float,
+    val haloScale: Float = 1f,
+    val haloAlpha: Float = 0f,
 )
+
+/**
+ * 日常二次启动（0.68s）无缝过场参数：
+ * 0..28% 原地轻眨响应；28..100% 幕布散开透出今日首页，徽章揉圆成球并沿柔弧飞落「智友」伴侣位。
+ */
+data class DailySplashTransition(
+    val backdropAlpha: Float,
+    val emblemScale: Float,
+    val emblemAlpha: Float,
+    val cornerRadiusRatio: Float,
+    val blinkFraction: Float,
+    val haloAlpha: Float,
+    val haloScale: Float,
+    val extrasAlpha: Float,
+    val titleAlpha: Float,
+    val titleOffsetDp: Float,
+    val flightFraction: Float,
+    val arcLiftDp: Float,
+    val homeContentAlpha: Float,
+    val homeContentOffsetDp: Float,
+    val homeContentScale: Float,
+    val dockAlpha: Float,
+    val targetOrbAlpha: Float,
+) {
+    companion object {
+        val Initial = computeDailySplashTransition(0f)
+        val Settled = computeDailySplashTransition(1f)
+    }
+}
 
 private fun segmentProgress(value: Float, start: Float, end: Float): Float {
     if (end <= start) return if (value >= end) 1f else 0f
@@ -164,6 +201,9 @@ internal fun computeSplashChoreography(progress: Float): SplashChoreography {
     val titleT = smoothStep01(segmentProgress(p, 0.56f, 0.84f))
     val titleOffsetDp = 16f * (1f - titleT)
 
+    val haloScale = 0.75f + 0.45f * smoothStep01(segmentProgress(p, 0.08f, 0.75f))
+    val haloAlpha = (0.45f * (1f - smoothStep01(segmentProgress(p, 0.45f, 0.95f)))).coerceAtLeast(0f)
+
     return SplashChoreography(
         emblemScale = emblemScale,
         emblemAlpha = emblemAlpha,
@@ -173,6 +213,71 @@ internal fun computeSplashChoreography(progress: Float): SplashChoreography {
         headBobDp = headBobDp,
         titleAlpha = titleT,
         titleOffsetDp = titleOffsetDp,
+        haloScale = haloScale,
+        haloAlpha = haloAlpha,
+    )
+}
+
+internal fun computeDailySplashTransition(progress: Float): DailySplashTransition {
+    val p = progress.coerceIn(0f, 1f)
+    if (p < 0.20f) {
+        val k = p / 0.20f
+        val pulse = sin(k * PI).toFloat().coerceIn(0f, 1f)
+        return DailySplashTransition(
+            backdropAlpha = 1f,
+            emblemScale = 1f + 0.055f * pulse,
+            emblemAlpha = 1f,
+            cornerRadiusRatio = 0.268f,
+            blinkFraction = pulse,
+            haloAlpha = 0.32f * pulse,
+            haloScale = 0.92f + 0.22f * k,
+            extrasAlpha = 1f,
+            titleAlpha = 1f,
+            titleOffsetDp = 0f,
+            flightFraction = 0f,
+            arcLiftDp = 0f,
+            homeContentAlpha = 0f,
+            homeContentOffsetDp = 14f,
+            homeContentScale = 0.965f,
+            dockAlpha = 0f,
+            targetOrbAlpha = 0f,
+        )
+    }
+
+    val k = segmentProgress(p, 0.20f, 1.0f)
+    val invK = 1f - k
+    val easeOutCubic = 1f - invK * invK * invK
+
+    val backdropAlpha = 1f - smoothStep01(segmentProgress(k, 0.0f, 0.65f))
+    val titleFadeOut = smoothStep01(segmentProgress(k, 0f, 0.34f))
+    val extrasAlpha = 1f - smoothStep01(segmentProgress(k, 0f, 0.26f))
+    val roundT = smoothStep01(segmentProgress(k, 0.06f, 0.62f))
+    val cornerRadiusRatio = 0.268f + (0.50f - 0.268f) * roundT
+    val arcLiftDp = -22f * sin(easeOutCubic * PI).toFloat()
+
+    val homeAlpha = smoothStep01(segmentProgress(k, 0.05f, 0.78f))
+    val dockAlpha = smoothStep01(segmentProgress(k, 0.15f, 0.85f))
+    val emblemAlpha = if (p > 0.78f) 1f - smoothStep01(segmentProgress(p, 0.78f, 1.0f)) else 1f
+    val targetOrbAlpha = if (p > 0.72f) smoothStep01(segmentProgress(p, 0.72f, 0.94f)) else 0f
+
+    return DailySplashTransition(
+        backdropAlpha = backdropAlpha,
+        emblemScale = 1f,
+        emblemAlpha = emblemAlpha,
+        cornerRadiusRatio = cornerRadiusRatio,
+        blinkFraction = 0f,
+        haloAlpha = 0f,
+        haloScale = 1.14f,
+        extrasAlpha = extrasAlpha,
+        titleAlpha = 1f - titleFadeOut,
+        titleOffsetDp = 12f * titleFadeOut,
+        flightFraction = easeOutCubic,
+        arcLiftDp = arcLiftDp,
+        homeContentAlpha = homeAlpha,
+        homeContentOffsetDp = 14f * (1f - homeAlpha),
+        homeContentScale = 0.965f + 0.035f * homeAlpha,
+        dockAlpha = dockAlpha,
+        targetOrbAlpha = targetOrbAlpha,
     )
 }
 
@@ -186,6 +291,7 @@ fun ZhiyouLauncherEmblemCanvas(
     zzuReveal: Float = 1f,
     sparkleScale: Float = 1f,
     blinkFraction: Float = 0f,
+    extrasAlpha: Float = 1f,
     cornerRadiusRatio: Float = 0.26f,
     containerBgTop: Color = Color(0xFFE4ECFA),
     containerBgBottom: Color = Color(0xFFCEDAF0),
@@ -244,8 +350,10 @@ fun ZhiyouLauncherEmblemCanvas(
             )
 
             // 3. 仰望视线方向的 AI 四芒星 (56.5, 35.0)
+            val extrasAlphaClamped = extrasAlpha.coerceIn(0f, 1f)
+            val extrasColor = monochromeForeground.copy(alpha = monochromeForeground.alpha * extrasAlphaClamped)
             val starScale = sparkleScale.coerceAtLeast(0f)
-            if (starScale > 0.01f) {
+            if (starScale > 0.01f && extrasAlphaClamped > 0.01f) {
                 val cx = 56.5f * s + offsetOrigin.x
                 val cy = 35.0f * s + offsetOrigin.y
                 val r = 4.8f * s * starScale
@@ -257,12 +365,12 @@ fun ZhiyouLauncherEmblemCanvas(
                     quadraticTo(cx, cy, cx, cy - r)
                     close()
                 }
-                drawPath(path = starPath, color = monochromeForeground)
+                drawPath(path = starPath, color = extrasColor)
             }
 
             // 4. 右侧竖排 Z / Z / U 逐笔显影
             val reveal = zzuReveal.coerceIn(0f, 1f)
-            if (reveal > 0.01f) {
+            if (reveal > 0.01f && extrasAlphaClamped > 0.01f) {
                 val stroke = Stroke(
                     width = 2.7f * s,
                     cap = StrokeCap.Round,
@@ -297,9 +405,9 @@ fun ZhiyouLauncherEmblemCanvas(
                     lineTo(79.3f * s + offsetOrigin.x, 60.2f * s + offsetOrigin.y)
                 }
 
-                drawPartialStrokePath(z1, segmentProgress(reveal, 0.0f, 0.42f), monochromeForeground, stroke)
-                drawPartialStrokePath(z2, segmentProgress(reveal, 0.28f, 0.72f), monochromeForeground, stroke)
-                drawPartialStrokePath(uLetter, segmentProgress(reveal, 0.56f, 1.0f), monochromeForeground, stroke)
+                drawPartialStrokePath(z1, segmentProgress(reveal, 0.0f, 0.42f), extrasColor, stroke)
+                drawPartialStrokePath(z2, segmentProgress(reveal, 0.28f, 0.72f), extrasColor, stroke)
+                drawPartialStrokePath(uLetter, segmentProgress(reveal, 0.56f, 1.0f), extrasColor, stroke)
             }
         }
     }
@@ -353,83 +461,168 @@ private fun DrawScope.drawPartialStrokePath(
 
 /**
  * 启动片头动画覆盖层：
- * - 初次启动 / 手动重温 (`isFullIntro = true`)：约 1.85s 完整动态演绎，带右上角「跳过」胶囊，播完自动进入新手引导；
- * - 日常二次启动 (`isFullIntro = false`)：约 320ms 轻盈丝滑揭幕，不打扰高频日常打开体验。
+ * - 初次启动 / 手动重温 (`isFullIntro = true`)：约 2.1s 完整动态演绎，带右上角「跳过」胶囊，播完自动交叉淡入新手引导；
+ * - 日常二次启动 (`isFullIntro = false`)：0.68s 连续过场——第 0 帧实色直出 → 轻眨响应 → 散幕透出首页、徽章揉圆成球飞落 Dock 伴侣位。
  */
 @Composable
 fun FirstLaunchSplashOverlay(
     isFullIntro: Boolean,
+    targetOrbCenterInWindow: Offset = Offset.Zero,
+    targetOrbSizePx: Float = 0f,
+    onDailyTransitionUpdate: (DailySplashTransition) -> Unit = {},
+    onBeginExitToOnboarding: () -> Unit = {},
     onComplete: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
     val progress = remember(isFullIntro) { Animatable(0f) }
-    val exitAlpha = remember { Animatable(1f) }
-    var dismissed by remember { mutableStateOf(false) }
+    val exitAlpha = remember(isFullIntro) { Animatable(1f) }
+    var dismissed by remember(isFullIntro) { mutableStateOf(false) }
+    var skipTriggered by remember(isFullIntro) { mutableStateOf(false) }
+    var rootSizePx by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    var emblemCenterInWindow by remember { mutableStateOf(Offset.Zero) }
 
     LaunchedEffect(isFullIntro) {
         if (isFullIntro) {
+            onDailyTransitionUpdate(DailySplashTransition.Settled)
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 1550, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 1750, easing = LinearEasing),
             )
-            delay(360L)
-            if (!dismissed) {
-                exitAlpha.animateTo(0f, tween(260))
-                dismissed = true
-                onComplete()
+            delay(340L)
+            if (!dismissed && !skipTriggered) {
+                onBeginExitToOnboarding()
+                delay(40L)
+                exitAlpha.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
+                if (!dismissed) {
+                    dismissed = true
+                    onComplete()
+                }
             }
         } else {
-            progress.snapTo(1f)
-            delay(180L)
+            onDailyTransitionUpdate(DailySplashTransition.Initial)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 480, easing = LinearEasing),
+            )
             if (!dismissed) {
-                exitAlpha.animateTo(0f, tween(220))
+                onDailyTransitionUpdate(DailySplashTransition.Settled)
                 dismissed = true
                 onComplete()
             }
         }
     }
 
-    val choreo = if (isFullIntro) {
-        computeSplashChoreography(progress.value)
-    } else {
-        computeSplashChoreography(1f)
+    LaunchedEffect(skipTriggered) {
+        if (skipTriggered && !dismissed) {
+            onBeginExitToOnboarding()
+            delay(40L)
+            exitAlpha.animateTo(0f, tween(200, easing = FastOutSlowInEasing))
+            if (!dismissed) {
+                dismissed = true
+                onComplete()
+            }
+        }
     }
 
+    val choreo = if (isFullIntro) computeSplashChoreography(progress.value) else null
+    val daily = if (!isFullIntro) computeDailySplashTransition(progress.value) else null
+
+    if (!isFullIntro && daily != null) {
+        LaunchedEffect(progress.value) {
+            onDailyTransitionUpdate(daily)
+        }
+    }
+
+    val backdropAlpha = when {
+        isFullIntro -> exitAlpha.value
+        else -> daily?.backdropAlpha ?: 1f
+    }
     val emblemTop = lerp(scheme.primaryContainer, scheme.surface, 0.16f)
     val emblemBottom = scheme.primaryContainer
     val emblemFg = scheme.onPrimaryContainer
 
+    val emblemSizeDp = 112.dp
+    val emblemSizePx = with(density) { emblemSizeDp.toPx() }
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+
+    val resolvedTargetOrbSizePx = if (targetOrbSizePx > 12f) {
+        targetOrbSizePx
+    } else {
+        with(density) { 58.dp.toPx() }
+    }
+    val targetFlightScale = (resolvedTargetOrbSizePx / emblemSizePx).coerceIn(0.35f, 0.85f)
+
+    val fallbackDxPx = (rootSizePx.width / 2f - with(density) { 42.dp.toPx() }).coerceAtLeast(48f)
+    val fallbackDyPx = (rootSizePx.height / 2f - navBottomPx - with(density) { 54.dp.toPx() }).coerceAtLeast(120f)
+    val dxPx = if (emblemCenterInWindow != Offset.Zero && targetOrbCenterInWindow != Offset.Zero) {
+        targetOrbCenterInWindow.x - emblemCenterInWindow.x
+    } else {
+        fallbackDxPx
+    }
+    val dyPx = if (emblemCenterInWindow != Offset.Zero && targetOrbCenterInWindow != Offset.Zero) {
+        targetOrbCenterInWindow.y - emblemCenterInWindow.y
+    } else {
+        fallbackDyPx
+    }
+
+    val activeHaloScale = choreo?.haloScale ?: daily?.haloScale ?: 1f
+    val activeHaloAlpha = choreo?.haloAlpha ?: daily?.haloAlpha ?: 0f
+    val activeBlink = choreo?.blinkFraction ?: daily?.blinkFraction ?: 0f
+    val activeZzu = choreo?.zzuReveal ?: 1f
+    val activeSparkle = choreo?.sparkleScale ?: 1f
+    val activeExtrasAlpha = if (isFullIntro) 1f else (daily?.extrasAlpha ?: 1f)
+    val activeCornerRatio = if (isFullIntro) 0.268f else (daily?.cornerRadiusRatio ?: 0.268f)
+    val activeTitleAlpha = if (isFullIntro) (choreo?.titleAlpha ?: 1f) else (daily?.titleAlpha ?: 1f)
+    val activeTitleOffsetDp = if (isFullIntro) (choreo?.titleOffsetDp ?: 0f) else (daily?.titleOffsetDp ?: 0f)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = exitAlpha.value }
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        scheme.background,
-                        scheme.surfaceContainerLow,
-                        scheme.primaryContainer.copy(alpha = 0.20f),
-                    ),
-                ),
-            )
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            ),
+            .onGloballyPositioned { coords ->
+                rootSizePx = coords.size
+            },
     ) {
+        // 独立背景幕布：日常二次启动在 28% 起渐隐，让真机首页与 Dock 从底下自然浮现
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = backdropAlpha }
+                .background(scheme.background)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            scheme.background,
+                            scheme.surfaceContainerLow,
+                            lerp(scheme.surfaceContainerLow, scheme.primaryContainer, 0.22f),
+                        ),
+                    ),
+                )
+                .then(
+                    if (backdropAlpha > 0.45f) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
+        )
+
         if (isFullIntro) {
             TextButton(
                 onClick = {
-                    if (!dismissed) {
-                        dismissed = true
-                        onComplete()
+                    if (!dismissed && !skipTriggered) {
+                        skipTriggered = true
                     }
                 },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(top = 10.dp, end = 14.dp),
+                    .padding(top = 10.dp, end = 14.dp)
+                    .graphicsLayer { alpha = exitAlpha.value },
             ) {
                 Text(
                     text = "跳过动画",
@@ -443,33 +636,90 @@ fun FirstLaunchSplashOverlay(
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(horizontal = 32.dp),
+                .padding(horizontal = 32.dp)
+                .graphicsLayer { alpha = if (isFullIntro) exitAlpha.value else 1f },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Surface(
-                shape = RoundedCornerShape(30.dp),
-                shadowElevation = 10.dp,
-                color = Color.Transparent,
-                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+            // 静态锚定槽位用于测量起点中心，避免与内部 graphicsLayer 飞行变换互相干扰
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(112.dp)
-                    .graphicsLayer {
-                        scaleX = choreo.emblemScale
-                        scaleY = choreo.emblemScale
-                        alpha = choreo.emblemAlpha
-                        translationY = choreo.headBobDp.dp.toPx()
+                    .size(emblemSizeDp)
+                    .onGloballyPositioned { coords ->
+                        val pos = coords.positionInWindow()
+                        emblemCenterInWindow = Offset(
+                            pos.x + coords.size.width / 2f,
+                            pos.y + coords.size.height / 2f,
+                        )
                     },
             ) {
-                ZhiyouLauncherEmblemCanvas(
-                    modifier = Modifier.fillMaxSize(),
-                    zzuReveal = choreo.zzuReveal,
-                    sparkleScale = choreo.sparkleScale,
-                    blinkFraction = choreo.blinkFraction,
-                    cornerRadiusRatio = 0.268f,
-                    containerBgTop = emblemTop,
-                    containerBgBottom = emblemBottom,
-                    monochromeForeground = emblemFg,
-                )
+                if (activeHaloAlpha > 0.005f) {
+                    Box(
+                        modifier = Modifier
+                            .size(144.dp)
+                            .graphicsLayer {
+                                scaleX = activeHaloScale
+                                scaleY = activeHaloScale
+                                alpha = activeHaloAlpha
+                            }
+                            .clip(CircleShape)
+                            .background(scheme.primaryContainer),
+                    )
+                }
+
+                val flightT = daily?.flightFraction ?: 0f
+                val badgeScale = if (isFullIntro) {
+                    choreo?.emblemScale ?: 1f
+                } else {
+                    (1f - (1f - targetFlightScale) * flightT) * (daily?.emblemScale ?: 1f)
+                }
+                val badgeAlpha = if (isFullIntro) {
+                    choreo?.emblemAlpha ?: 1f
+                } else {
+                    daily?.emblemAlpha ?: 1f
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(emblemSizeDp * activeCornerRatio),
+                    shadowElevation = if (isFullIntro) 10.dp else lerpDp(10.dp, 3.dp, flightT),
+                    color = Color.Transparent,
+                    border = BorderStroke(
+                        width = if (isFullIntro) 1.dp else lerpDp(1.dp, 1.5.dp, flightT),
+                        color = lerp(
+                            scheme.outlineVariant.copy(alpha = 0.45f),
+                            scheme.primary.copy(alpha = 0.55f),
+                            flightT,
+                        ),
+                    ),
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            if (isFullIntro) {
+                                scaleX = badgeScale
+                                scaleY = badgeScale
+                                alpha = badgeAlpha
+                                translationY = (choreo?.headBobDp ?: 0f).dp.toPx()
+                            } else {
+                                translationX = dxPx * flightT
+                                translationY = dyPx * flightT + (daily?.arcLiftDp ?: 0f).dp.toPx()
+                                scaleX = badgeScale
+                                scaleY = badgeScale
+                                alpha = badgeAlpha
+                            }
+                        },
+                ) {
+                    ZhiyouLauncherEmblemCanvas(
+                        modifier = Modifier.fillMaxSize(),
+                        zzuReveal = activeZzu,
+                        sparkleScale = activeSparkle,
+                        blinkFraction = activeBlink,
+                        extrasAlpha = activeExtrasAlpha,
+                        cornerRadiusRatio = activeCornerRatio,
+                        containerBgTop = emblemTop,
+                        containerBgBottom = emblemBottom,
+                        monochromeForeground = emblemFg,
+                    )
+                }
             }
 
             Spacer(Modifier.height(22.dp))
@@ -477,8 +727,8 @@ fun FirstLaunchSplashOverlay(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.graphicsLayer {
-                    alpha = choreo.titleAlpha
-                    translationY = choreo.titleOffsetDp.dp.toPx()
+                    alpha = activeTitleAlpha
+                    translationY = activeTitleOffsetDp.dp.toPx()
                 },
             ) {
                 Text(
@@ -490,22 +740,23 @@ fun FirstLaunchSplashOverlay(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "郑大校园端侧随身伴侣 · Zhizai ZZU",
+                    text = "郑州大学校园随身助手 · Zhizai ZZU",
                     fontSize = 13.sp,
                     color = scheme.onSurfaceVariant,
                 )
             }
         }
 
-        if (isFullIntro) {
+        if (activeTitleAlpha > 0.01f) {
             Text(
-                text = "零自建中转服务器 · 凭据与课表保留在手机本地",
+                text = "账号密码与课表仅保存在你的手机本地",
                 fontSize = 11.5.sp,
-                color = scheme.onSurfaceVariant.copy(alpha = 0.78f * choreo.titleAlpha),
+                color = scheme.onSurfaceVariant.copy(alpha = 0.78f * activeTitleAlpha),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(bottom = 26.dp),
+                    .padding(bottom = 26.dp)
+                    .graphicsLayer { alpha = if (isFullIntro) exitAlpha.value else 1f },
             )
         }
     }
@@ -667,7 +918,7 @@ fun OnboardingTutorialOverlay(
                                 .height(50.dp),
                         ) {
                             Text(
-                                text = if (step == 0) "下一步 · 选单手握持 Dock" else "下一步 · 效率闭环",
+                                text = if (step == 0) "下一步 · 调一调导航栏" else "下一步 · 常用功能",
                                 fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -769,7 +1020,7 @@ private fun OnboardingStepBuddyMorph() {
             .verticalScroll(rememberScrollState()),
     ) {
         Text(
-            text = "点「智友」伴侣球\n原地 3/4 形变呼出",
+            text = "随时点点「智友」\n不切页面直接问",
             fontSize = 25.sp,
             lineHeight = 32.sp,
             fontWeight = FontWeight.Bold,
@@ -777,7 +1028,7 @@ private fun OnboardingStepBuddyMorph() {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "不用跳离当前日程或公告页：轻点右下「智友」平滑展开上方 3/4 悬浮助手，点下方空白秒收回；查完结果也会亮点喊你回来。",
+            text = "看课表或刷通知时不用来回跳页面：轻点右下角「智友」就能弹出半屏问答窗，点窗外空白随时收起；后台查完也会闪烁提醒你。",
             fontSize = 13.5.sp,
             lineHeight = 20.sp,
             color = scheme.onSurfaceVariant,
@@ -787,7 +1038,7 @@ private fun OnboardingStepBuddyMorph() {
 
         // 互动微型手机演练沙盒
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(28.dp),
             color = scheme.surface,
             border = BorderStroke(1.dp, scheme.outlineVariant),
             shadowElevation = 2.dp,
@@ -805,7 +1056,7 @@ private fun OnboardingStepBuddyMorph() {
                     ) {
                         if (demoExpanded) demoExpanded = false
                     }
-                    .padding(14.dp),
+                    .padding(12.dp),
             ) {
                 // 底层：真实 App 的简洁卡片骨架
                 Column(
@@ -828,7 +1079,7 @@ private fun OnboardingStepBuddyMorph() {
                             color = scheme.primaryContainer.copy(alpha = 0.6f),
                         ) {
                             Text(
-                                text = if (demoExpanded) "点空白区收回 ↘" else "点右下角智友试试",
+                                text = if (demoExpanded) "点空白处收起 ↘" else "点右下角智友试试",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = scheme.onPrimaryContainer,
@@ -904,10 +1155,10 @@ private fun OnboardingStepBuddyMorph() {
                     )
                 }
 
-                // 原位形变展开出的 3/4 悬浮助手预览卡片
+                // 原位展开出的半屏助手预览卡片
                 if (morphFraction > 0.03f) {
                     Surface(
-                        shape = RoundedCornerShape(lerpDp(28.dp, 20.dp, morphFraction)),
+                        shape = RoundedCornerShape(lerpDp(28.dp, 16.dp, morphFraction)),
                         color = scheme.surface,
                         border = BorderStroke(1.dp, scheme.outlineVariant),
                         shadowElevation = (10f * morphFraction).dp,
@@ -940,22 +1191,17 @@ private fun OnboardingStepBuddyMorph() {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    ZhiyouLauncherEmblemCanvas(
-                                        modifier = Modifier.size(26.dp),
-                                        containerBgTop = scheme.primaryContainer,
-                                        containerBgBottom = scheme.primaryContainer,
-                                        monochromeForeground = scheme.onPrimaryContainer,
-                                    )
+                                    ZhiyouMiniAvatar(size = 26.dp)
                                     Spacer(Modifier.width(8.dp))
                                     Column {
                                         Text(
-                                            text = "智友 · 3/4 悬浮助手",
+                                            text = "智友",
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = scheme.onSurface,
                                         )
                                         Text(
-                                            text = "随用随走，点空白可收回",
+                                            text = "随用随问，点窗外随时收起",
                                             fontSize = 10.sp,
                                             color = scheme.onSurfaceVariant,
                                         )
@@ -1003,7 +1249,7 @@ private fun OnboardingStepBuddyMorph() {
                                         )
                                         Spacer(Modifier.width(5.dp))
                                         Text(
-                                            text = "空教室插件已返回：北 2-301、东 4-105 空闲中",
+                                            text = "为你查到附近空闲教室：北 2-301、东 4-105",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = scheme.onSurface,
@@ -1028,25 +1274,16 @@ private fun OnboardingStepBuddyMorph() {
                     Surface(
                         shape = CircleShape,
                         shadowElevation = 6.dp,
-                        color = scheme.primaryContainer,
-                        border = BorderStroke(1.5.dp, scheme.primary.copy(alpha = 0.45f)),
+                        color = Color.Transparent,
                         modifier = Modifier
                             .size(56.dp)
-                            .semantics { contentDescription = "体验智友伴侣球形变呼出" }
+                            .semantics { contentDescription = "试试打开和收起智友" }
                             .clickable {
                                 demoExpanded = !demoExpanded
                                 reminderDemo = false
                             },
                     ) {
-                        ZhiyouLauncherEmblemCanvas(
-                            modifier = Modifier.fillMaxSize(),
-                            zzuReveal = 0f,
-                            sparkleScale = if (reminderDemo) 1.15f else 0.9f,
-                            cornerRadiusRatio = 0.5f,
-                            containerBgTop = scheme.primaryContainer,
-                            containerBgBottom = scheme.primaryContainer,
-                            monochromeForeground = scheme.onPrimaryContainer,
-                        )
+                        ZhiyouMiniAvatar(size = 56.dp)
                     }
 
                     if (reminderDemo && !demoExpanded) {
@@ -1088,9 +1325,9 @@ private fun OnboardingStepBuddyMorph() {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = if (demoExpanded) {
-                        "已原位展开 3/4 悬浮助手 — 点「收回」或卡片外空白即可归位"
+                        "弹窗已打开 — 点「收回」或旁边空白就能缩回小球"
                     } else {
-                        "试着轻点右下方带提醒徽标的「智友」伴侣球，看看展开动画"
+                        "试着点一下右下角带小圆点的「智友」，看看弹出效果"
                     },
                     fontSize = 12.sp,
                     color = scheme.onPrimaryContainer,
@@ -1114,7 +1351,7 @@ private fun OnboardingStepOneHandDock(
             .verticalScroll(rememberScrollState()),
     ) {
         Text(
-            text = "单手大拇指友好\n四向悬浮 Dock 随手切",
+            text = "习惯左手还是右手？\n导航条位置随你挑",
             fontSize = 25.sp,
             lineHeight = 32.sp,
             fontWeight = FontWeight.Bold,
@@ -1122,7 +1359,7 @@ private fun OnboardingStepOneHandDock(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "习惯左手、右手或大屏竖滑？在这里点一下立即切换并实时生效；平时长按悬浮导航栏或轻点 ⇄ 也能随时快切。",
+            text = "选好后下面立即跟着变，用着更顺手；平时在主界面点 ⇄ 或长按导航条也能随时换位置。",
             fontSize = 13.5.sp,
             lineHeight = 20.sp,
             color = scheme.onSurfaceVariant,
@@ -1217,7 +1454,7 @@ private fun OnboardingStepOneHandDock(
 private fun DockLivePreviewMiniPhone(selectedMode: DockLayoutMode) {
     val scheme = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         color = scheme.surface,
         border = BorderStroke(1.dp, scheme.outlineVariant),
         modifier = Modifier
@@ -1254,7 +1491,7 @@ private fun DockLivePreviewMiniPhone(selectedMode: DockLayoutMode) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "实时布局预览：${selectedMode.label}",
+                        text = "当前效果：${selectedMode.label}",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = scheme.primary,
@@ -1330,22 +1567,13 @@ private fun DockLivePreviewMiniPhone(selectedMode: DockLayoutMode) {
 
             Surface(
                 shape = CircleShape,
-                color = scheme.primaryContainer,
-                border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.5f)),
+                color = Color.Transparent,
                 shadowElevation = 4.dp,
                 modifier = Modifier
                     .size(28.dp)
                     .align(orbAlign),
             ) {
-                ZhiyouLauncherEmblemCanvas(
-                    modifier = Modifier.fillMaxSize(),
-                    zzuReveal = 0f,
-                    sparkleScale = 0f,
-                    cornerRadiusRatio = 0.5f,
-                    containerBgTop = scheme.primaryContainer,
-                    containerBgBottom = scheme.primaryContainer,
-                    monochromeForeground = scheme.onPrimaryContainer,
-                )
+                ZhiyouMiniAvatar(size = 28.dp)
             }
         }
     }
@@ -1369,13 +1597,13 @@ private fun OnboardingStepCampusLoop() {
             Spacer(Modifier.width(12.dp))
             Column {
                 Text(
-                    text = "端侧校园闭环 · 准备就绪",
+                    text = "一切准备就绪",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = scheme.onBackground,
                 )
                 Text(
-                    text = "登录 CAS 后立即开启真实课表、电表与资讯匹配",
+                    text = "登录学校账号后，就能直接同步课表、电费和校园通知",
                     fontSize = 12.5.sp,
                     color = scheme.onSurfaceVariant,
                 )
@@ -1387,18 +1615,18 @@ private fun OnboardingStepCampusLoop() {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OnboardingFeatureCard(
                 icon = Icons.Rounded.ImageSearch,
-                title = "微信 / QQ 截图系统分享转待办",
-                desc = "群里长图、@所有人通知不用抄写，系统分享选择「智在郑大」直接提炼时间地点写入待办。",
+                title = "微信 / QQ 截图一键转待办",
+                desc = "群里发长图、@所有人通知不用手打，点系统分享选「智在郑大」，自动抽出时间地点记成待办。",
             )
             OnboardingFeatureCard(
                 icon = Icons.Rounded.Alarm,
-                title = "课表自适应早八动态闹钟",
-                desc = "结合明日首节课教学区与通勤时间自动推算叫醒闹钟，全天没课安心多睡。",
+                title = "跟着课表自动设早八闹钟",
+                desc = "看明天第一节几点上课、在哪个校区，自动帮你算好起床闹钟；没早课就能安心多睡。",
             )
             OnboardingFeatureCard(
                 icon = Icons.Rounded.Security,
-                title = "零自建服务器 · 校园隐私只留手机",
-                desc = "统一认证凭据由 Keystore 硬件密钥加密存放本机；大模型直连与官网雷达全部端侧闭环。",
+                title = "隐私数据只存在自己手机里",
+                desc = "教务密码、课表和对话都只保存在手机本地，不经过任何第三方服务器。",
             )
         }
     }

@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -183,7 +184,8 @@ fun MorphAssistantWindow(
         predictiveAlpha = predictiveAlpha,
     )
 
-    val cornerRadius = lerp(52f, 28f, morphFraction.value).dp
+    val cornerRadius = lerp(52f, 32f, morphFraction.value).dp
+    val windowShape = RoundedCornerShape(cornerRadius)
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 底部 ~1/4 空白遮罩：点击任意空白处立即收回到「智友」小球
@@ -226,19 +228,23 @@ fun MorphAssistantWindow(
                     indication = null,
                     onClick = {},
                 ),
-            shape = RoundedCornerShape(cornerRadius),
+            shape = windowShape,
             color = scheme.background,
-            tonalElevation = 4.dp,
-            shadowElevation = 18.dp,
-            border = BorderStroke(1.dp, scheme.outlineVariant),
+            tonalElevation = 0.dp,
+            shadowElevation = 12.dp,
+            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(windowShape),
+            ) {
                 // 顶栏：智友同源头像 + 挂载插件实时胶囊 + 清空 + 收起回球
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(scheme.surface)
-                        .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                        .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -246,7 +252,7 @@ fun MorphAssistantWindow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        ZhiyouMiniAvatar(size = 28.dp)
+                        ZhiyouMiniAvatar(size = 32.dp)
                         Text("智友", fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold)
                         Surface(
                             shape = RoundedCornerShape(999.dp),

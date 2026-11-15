@@ -894,14 +894,14 @@ private fun AppearanceSubpage(
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "启动片头与交互式引导",
+                                text = "启动动画与新手引导",
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = scheme.onSurface,
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "重温「智友」开屏觉醒动画，并体验 3/4 形变与四向 Dock 互动引导。",
+                                text = "重温一次开屏动画与 3 步使用引导，随时调整单手导航位置。",
                                 fontSize = 11.5.sp,
                                 lineHeight = 16.sp,
                                 color = scheme.onSurfaceVariant,
