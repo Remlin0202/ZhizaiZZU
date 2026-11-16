@@ -528,6 +528,7 @@ private fun ProfileAndDormSubpage(appGraph: AppGraph) {
     var commute by remember(profile.commuteMinutes) { mutableIntStateOf(profile.commuteMinutes) }
     var campus by remember(profile.campus) { mutableStateOf(profile.campus) }
     var grade by remember(profile.grade) { mutableStateOf(profile.grade) }
+    var college by remember(profile.college) { mutableStateOf(profile.college) }
     var major by remember(profile.major) { mutableStateOf(profile.major) }
     var interestTags by remember(profile.interestTags) { mutableStateOf(profile.interestTags) }
     var customTag by remember { mutableStateOf("") }
@@ -598,6 +599,13 @@ private fun ProfileAndDormSubpage(appGraph: AppGraph) {
                             )
                         }
                     }
+                    OutlinedTextField(
+                        value = college,
+                        onValueChange = { college = it },
+                        label = { Text("学院（如：电气与信息工程学院）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = grade,
@@ -671,6 +679,7 @@ private fun ProfileAndDormSubpage(appGraph: AppGraph) {
                                 commuteMinutes = commute,
                                 campus = campus.trim().ifEmpty { profile.campus },
                                 grade = grade.trim().ifEmpty { profile.grade },
+                                college = college.trim().ifEmpty { profile.college },
                                 major = major.trim().ifEmpty { profile.major },
                                 interestTags = interestTags.ifEmpty { listOf("学科竞赛") },
                             )

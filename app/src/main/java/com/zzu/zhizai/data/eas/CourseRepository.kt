@@ -1,5 +1,6 @@
 package com.zzu.zhizai.data.eas
 
+import android.util.Log
 import com.zzu.zhizai.core.AppError
 import com.zzu.zhizai.core.ScheduleText
 import com.zzu.zhizai.core.WeekAlignment
@@ -12,6 +13,7 @@ import com.zzu.zhizai.data.model.Course
 import com.zzu.zhizai.data.model.EmptyClassroom
 import com.zzu.zhizai.data.model.EmptyClassroomResult
 import com.zzu.zhizai.data.prefs.AppPrefsStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -133,11 +135,26 @@ class CourseRepository(
 
     suspend fun syncFromEas(): SyncResult {
         val token = authRepo.requireCasToken()
-        val semesters = runCatching { easClient.fetchSemesters(token) }.getOrDefault(emptyList())
-        val current = easClient.fetchCurrentSemester(token)
-            ?: semesters.firstOrNull { it.countInTerm }
-            ?: semesters.firstOrNull()
-            ?: throw AppError.Parse("未从教务获取到有效学期信息")
+
+        // 学期列表（eams-door）与当前学期（eams-micro-server）分属两个微服务，后者可能单独失败：
+        // 微服务维护、零信任网关拦截、或该账号所在学期未开放。因此不能让「当前学期」一失败就整体中断。
+        // 注意 EasClient.getData 失败时是抛异常而不是返回 null，所以下面的 ?: 回退链路
+        // 必须靠 runCatching 才真正可达（否则后两级永远是死代码）。
+        val semestersAttempt = runCatching { easClient.fetchSemesters(token) }
+        val semesters = semestersAttempt.getOrDefault(emptyList())
+        val currentAttempt = runCatching { easClient.fetchCurrentSemester(token) }
+        // 令牌失效、零信任拦截属于「必须用户处理」的错误，直接上抛，不要吞掉换成模糊文案。
+        when (val failure = currentAttempt.exceptionOrNull()) {
+            null -> Unit
+            is CancellationException -> throw failure
+            is AppError.ReLoginRequired -> throw failure
+            is AppError.ZeroTrustAuthRequired -> throw failure
+            else -> Unit
+        }
+        val current = currentAttempt.getOrNull()?.takeIf { it.id > 0 }
+            ?: semesters.firstOrNull { it.id > 0 && it.countInTerm }
+            ?: semesters.firstOrNull { it.id > 0 }
+            ?: throw semesterUnavailable(semestersAttempt, currentAttempt)
 
         val periods = runCatching { easClient.fetchPeriods(token) }.getOrDefault(emptyList())
         if (periods.isNotEmpty()) {
@@ -196,6 +213,25 @@ class CourseRepository(
             sessionCount = entities.size,
             periodCount = periods.size,
         )
+    }
+
+    /**
+     * 两个学期接口都拿不到可用学期时，把两侧的原始失败原因合进同一条错误里，
+     * 避免用户只看到一句「未从教务获取到有效学期信息」而无法判断是哪一环断了。
+     */
+    private fun semesterUnavailable(
+        semesters: Result<List<EasClient.SemesterDto>>,
+        current: Result<EasClient.SemesterDto?>,
+    ): AppError {
+        val currentReason = current.exceptionOrNull()?.message
+        val listReason = semesters.exceptionOrNull()?.message
+        val detail = buildList {
+            if (!currentReason.isNullOrBlank()) add("当前学期：$currentReason")
+            if (!listReason.isNullOrBlank()) add("学期列表：$listReason")
+            if (isEmpty()) add("两个接口均未返回可用学期（学期列表为空或学期 id 缺失）")
+        }.joinToString("；")
+        Log.w(TAG, "教务学期解析失败 -> $detail")
+        return AppError.Parse("未从教务获取到有效学期信息（$detail）")
     }
 
     suspend fun clearSyncedData() {
@@ -442,6 +478,8 @@ class CourseRepository(
         LocalTime.of((hhmm / 100).coerceIn(0, 23), (hhmm % 100).coerceIn(0, 59))
 
     companion object {
+        private const val TAG = "CourseRepo"
+
         fun defaultSectionTime(section: Int): Pair<LocalTime, LocalTime> = when (section) {
             1 -> LocalTime.of(8, 0) to LocalTime.of(8, 45)
             2 -> LocalTime.of(8, 55) to LocalTime.of(9, 40)

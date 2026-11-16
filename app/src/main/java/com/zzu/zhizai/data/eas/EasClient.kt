@@ -6,9 +6,17 @@ import com.zzu.zhizai.core.ScheduleText
 import com.zzu.zhizai.domain.AcademicTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -32,11 +40,27 @@ class EasClient(
 
     @Serializable
     private data class Envelope<T>(
-        val result: Int = -1,
+        val result: Int? = null,
+        val code: Int? = null,
+        val success: Boolean? = null,
         val msg: String? = null,
         val message: String? = null,
         val data: T? = null,
-    )
+    ) {
+        /**
+         * 兼容三种常见的状态字段：`result` / `code` / `success`。
+         * 三者都缺失时退回「有没有 data」判定——旧实现把 result 默认成 -1，
+         * 一旦接口用 code/success 表示状态就会被误判成失败。
+         */
+        fun isOk(): Boolean = when {
+            result != null -> result == 0
+            code != null -> code == 0 || code == 200
+            success != null -> success
+            else -> data != null
+        }
+
+        fun statusCode(): Int = result ?: code ?: if (isOk()) 0 else -1
+    }
 
     @Serializable
     data class SemesterDto(
@@ -72,15 +96,23 @@ class EasClient(
         val credits: Double = 0.0,
     )
 
+    /**
+     * 一次排课的原始记录。
+     *
+     * ⚠️ 注意 [FlexibleInt] / [FlexibleText]：教务几个微服务对同一字段的 JSON 类型并不统一
+     * （`startTime` 实测存在数字 `1010` 与字符串 `"1010"` 两种下发；节次/周次也偶尔是字符串）。
+     * 只要有一条记录类型对不上，整份课表就会一起反序列化失败（表现为"课表响应无法解析"），
+     * 所以这几个字段统一走宽容解码，取到内容后再在本地规整。
+     */
     @Serializable
     data class ScheduleDto(
-        val weekday: Int = 0,
-        val startUnit: Int = 0,
-        val endUnit: Int = 0,
-        val weekIndex: Int = 0,
+        @Serializable(with = FlexibleInt::class) val weekday: Int = 0,
+        @Serializable(with = FlexibleInt::class) val startUnit: Int = 0,
+        @Serializable(with = FlexibleInt::class) val endUnit: Int = 0,
+        @Serializable(with = FlexibleInt::class) val weekIndex: Int = 0,
         val date: String? = null,
-        val startTime: String? = null,
-        val endTime: String? = null,
+        @Serializable(with = FlexibleText::class) val startTime: String = "",
+        @Serializable(with = FlexibleText::class) val endTime: String = "",
         val teacherName: String? = null,
         val room: RoomDto? = null,
         val customPlace: String? = null,
@@ -241,8 +273,8 @@ class EasClient(
                     startUnit = s.startUnit,
                     endUnit = endUnit,
                     date = date,
-                    startTime = s.startTime,
-                    endTime = s.endTime,
+                    startTime = s.startTime.takeIf { it.isNotBlank() },
+                    endTime = s.endTime.takeIf { it.isNotBlank() },
                     teacherName = s.teacherName?.takeIf { it.isNotBlank() },
                     roomText = roomTextOf(s),
                     campusText = s.room?.campus?.nameZh,
@@ -287,10 +319,20 @@ class EasClient(
             val env = try {
                 json.decodeFromString<Envelope<ClassroomPageDto>>(text)
             } catch (e: Exception) {
-                throw AppError.Parse("教室查询响应无法解析（顶层字段：${topKeys(text)}）", e)
+                val reason = e.message?.replace('\n', ' ')?.take(200) ?: e.javaClass.simpleName
+                Log.w(TAG_AUTH, "教室查询解析失败：$reason | ${text.take(240)}")
+                throw AppError.Parse("教室查询响应无法解析：$reason（顶层字段：${topKeys(text)}）", e)
             }
-            if (env.result != 0) {
-                throw AppError.Server(env.result, "教室查询失败：${env.message ?: env.msg ?: "未知原因"}")
+            if (!env.isOk()) {
+                val reason = env.message ?: env.msg
+                throw AppError.Server(
+                    env.statusCode(),
+                    if (!reason.isNullOrBlank()) {
+                        "教室查询失败：$reason"
+                    } else {
+                        "教室查询失败（顶层字段：${topKeys(text)}）"
+                    },
+                )
             }
             env.data ?: throw AppError.Parse("教室查询响应缺少 data")
         }
@@ -379,13 +421,44 @@ class EasClient(
                 throw AppError.Server(it.code, "教务返回 HTTP ${it.code}（$what）")
             }
 
+            // 零信任网关/门户鉴权失效时不给 401，而是回 200 + 一段 HTML 登录页；
+            // 那种响应交给 JSON 解析器只会得到"第 0 个字符不是 {"，必须先识别成人话。
+            val head = text.trimStart()
+            if (head.isEmpty()) {
+                throw AppError.Parse("教务${what}响应为空（HTTP ${it.code}，响应体 0 字节）")
+            }
+            if (head.startsWith("<")) {
+                Log.w(TAG_AUTH, "教务${what}返回网页：${head.take(160)}")
+                throw AppError.ZeroTrustAuthRequired(
+                    "教务返回的是网页而不是数据（$what），通常是校园网零信任网关要求重新认证：" +
+                        "请用手机浏览器打开 jwxt.zzu.edu.cn 完成一次登录，再回 App 重试。",
+                )
+            }
+
             val env = try {
                 json.decodeFromString<Envelope<T>>(text)
             } catch (e: Exception) {
-                throw AppError.Parse("教务${what}响应无法解析（顶层字段：${topKeys(text)}）", e)
+                // 反序列化异常的消息里带着"哪个字段、什么类型"的精确坐标（kotlinx 会给出 JSON path），
+                // 这是不抓包也能定位协议漂移的唯一线索；原因放最前面，避免被 UI 省略号切掉。
+                val reason = e.message?.replace('\n', ' ')?.take(200) ?: e.javaClass.simpleName
+                Log.w(TAG_AUTH, "教务${what}解析失败：$reason | ${text.take(300)}")
+                throw AppError.Parse(
+                    "教务${what}响应无法解析：$reason（顶层字段：${topKeys(text)}）",
+                    e,
+                )
             }
-            if (env.result != 0) {
-                throw AppError.Server(env.result, "教务${what}失败：${env.msg ?: env.message ?: "未知原因"}")
+            if (!env.isOk()) {
+                // 服务端没给 msg/message 时把状态码与顶层字段名带进错误文案：
+                // 若这里恒为 result=缺失/code=缺失，说明该接口用别的字段表示状态，属包结构不匹配。
+                val reason = env.msg ?: env.message
+                val detail = if (!reason.isNullOrBlank()) {
+                    "教务${what}失败：$reason"
+                } else {
+                    "教务${what}失败（result=${env.result ?: "缺失"}，code=${env.code ?: "缺失"}，" +
+                        "success=${env.success ?: "缺失"}，顶层字段：${topKeys(text)}）"
+                }
+                Log.w(TAG_AUTH, "$detail | ${text.take(180)}")
+                throw AppError.Server(env.statusCode(), detail)
             }
             env.data ?: throw AppError.Parse("教务${what}响应缺少 data")
         }
@@ -409,4 +482,47 @@ class EasClient(
             else -> null
         }
     }
+}
+
+/**
+ * 宽容字符串解码：数字 / 字符串 / null 都收，统一取文本内容（null → 空串）。
+ *
+ * 用于教务把同一字段在不同微服务里用不同 JSON 类型下发的场景（如 `startTime`）。
+ */
+internal object FlexibleText : KSerializer<String> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("FlexibleText", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): String {
+        val input = decoder as? JsonDecoder ?: return decoder.decodeString()
+        return when (val element = input.decodeJsonElement()) {
+            is JsonNull -> ""
+            is JsonPrimitive -> element.content
+            else -> element.toString()
+        }
+    }
+
+    override fun serialize(encoder: Encoder, value: String) = encoder.encodeString(value)
+}
+
+/**
+ * 宽容整数解码：`7` / `"7"` / `7.0` / null 都能读出来（读不出就是 0）。
+ *
+ * 教务的节次与周次偶尔以字符串下发，严格解码会让整份课表一起失败。
+ */
+internal object FlexibleInt : KSerializer<Int> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("FlexibleInt", PrimitiveKind.INT)
+
+    override fun deserialize(decoder: Decoder): Int {
+        val input = decoder as? JsonDecoder ?: return decoder.decodeInt()
+        val raw = when (val element = input.decodeJsonElement()) {
+            is JsonNull -> return 0
+            is JsonPrimitive -> element.content
+            else -> return 0
+        }.trim()
+        return raw.toIntOrNull() ?: raw.toDoubleOrNull()?.toInt() ?: 0
+    }
+
+    override fun serialize(encoder: Encoder, value: Int) = encoder.encodeInt(value)
 }

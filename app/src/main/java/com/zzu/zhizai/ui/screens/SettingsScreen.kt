@@ -130,11 +130,14 @@ fun SettingsScreen(
                         color = scheme.onBackground,
                         letterSpacing = (-0.3).sp,
                     )
-                    val identityLine = if (authStatus.loggedIn) {
-                        "${profile.campus} · ${profile.major} · 学号 ${authStatus.account.orEmpty()}"
-                    } else {
-                        "${profile.campus} · ${profile.major} · 未认证统一身份"
-                    }
+                    val education = listOf(profile.college, profile.major)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                    val identityLine = listOfNotNull(
+                        profile.campus.takeIf { it.isNotBlank() },
+                        education.ifBlank { "学院专业待完善" },
+                        if (authStatus.loggedIn) "学号 ${authStatus.account.orEmpty()}" else "未认证统一身份",
+                    ).joinToString(" · ")
                     Text(
                         text = identityLine,
                         fontSize = 12.sp,

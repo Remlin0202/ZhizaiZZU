@@ -41,12 +41,26 @@ object Crypto {
     /** 从 JWT 中提取 exp 过期时间戳（毫秒），仅用于端侧判断是否提前刷新 */
     fun jwtExpiresAtMillis(jwt: String): Long? {
         return try {
+            val payload = jwtPayload(jwt) ?: return null
+            val match = Regex("\"exp\"\\s*:\\s*(\\d+)").find(payload) ?: return null
+            match.groupValues[1].toLong() * 1000L
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * 取出 JWT 的 payload JSON 原文（不做验签，只读声明）。
+     *
+     * 校园网关把一部分身份属性直接写进令牌（学号、姓名，个别版本还带单位/院系），
+     * 读声明比再发一次请求便宜，也是唯一在"教务接口不返回学院专业"时还能拿到线索的地方。
+     */
+    fun jwtPayload(jwt: String): String? {
+        return try {
             val parts = jwt.split('.')
             if (parts.size < 2) return null
             val decoder = Base64.getUrlDecoder()
-            val payload = String(decoder.decode(parts[1]), Charsets.UTF_8)
-            val match = Regex("\"exp\"\\s*:\\s*(\\d+)").find(payload) ?: return null
-            match.groupValues[1].toLong() * 1000L
+            String(decoder.decode(parts[1]), Charsets.UTF_8)
         } catch (_: Exception) {
             null
         }

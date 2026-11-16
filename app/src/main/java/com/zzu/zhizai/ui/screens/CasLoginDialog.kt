@@ -99,7 +99,7 @@ fun CasLoginDialog(
                     OutlinedTextField(
                         value = smsCode,
                         onValueChange = { smsCode = it },
-                        label = { Text("6位短信验证码") },
+                        label = { Text("短信验证码") },
                         singleLine = true,
                         enabled = !isLoading,
                         modifier = Modifier.fillMaxWidth(),
