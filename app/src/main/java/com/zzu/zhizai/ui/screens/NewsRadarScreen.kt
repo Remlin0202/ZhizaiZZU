@@ -5,7 +5,6 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -276,7 +275,6 @@ fun NewsRadarScreen(
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = scheme.surfaceVariant.copy(alpha = 0.5f),
-                    border = BorderStroke(1.dp, scheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -394,7 +392,6 @@ private fun RadarNewsCard(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = scheme.surface,
-        border = BorderStroke(1.dp, scheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {

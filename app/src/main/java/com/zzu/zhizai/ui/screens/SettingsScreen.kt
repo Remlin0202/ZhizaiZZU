@@ -3,7 +3,6 @@ package com.zzu.zhizai.ui.screens
 import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -210,10 +209,6 @@ fun SettingsScreen(
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = if (isLowKwh) scheme.errorContainer.copy(alpha = 0.45f) else scheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isLowKwh) scheme.error.copy(alpha = 0.45f) else scheme.outlineVariant,
-                    ),
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
@@ -306,7 +301,6 @@ fun SettingsScreen(
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = scheme.surface,
-                    border = BorderStroke(1.dp, scheme.outlineVariant),
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
@@ -376,7 +370,6 @@ fun SettingsScreen(
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = scheme.surface,
-                border = BorderStroke(1.dp, scheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column {
@@ -438,7 +431,6 @@ fun SettingsScreen(
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = scheme.surfaceVariant.copy(alpha = 0.5f),
-                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(

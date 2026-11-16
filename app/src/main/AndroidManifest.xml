@@ -45,13 +45,66 @@
         <!-- 今日全景桌面小组件 (Unified Timeline Widget) -->
         <receiver
             android:name=".widget.UnifiedTimelineWidget"
-            android:exported="true">
+            android:exported="true"
+            android:label="@string/widget_unified_timeline">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_unified_timeline_info" />
+        </receiver>
+
+        <!-- 下一节课 2×2 桌面小组件 -->
+        <receiver
+            android:name=".widget.NextClassWidget"
+            android:exported="true"
+            android:label="@string/widget_next_class">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/next_class_widget_info" />
+        </receiver>
+
+        <!-- 今明课表 4×2 桌面小组件 -->
+        <receiver
+            android:name=".widget.TodayClassesWidget"
+            android:exported="true"
+            android:label="@string/widget_today_classes">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/today_classes_widget_info" />
+        </receiver>
+
+        <!-- 一周课表 4×5 桌面小组件 -->
+        <receiver
+            android:name=".widget.WeekClassesWidget"
+            android:exported="true"
+            android:label="@string/widget_week_classes">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/week_classes_widget_info" />
+        </receiver>
+
+        <!-- 电量与校园卡 4×2 桌面小组件 -->
+        <receiver
+            android:name=".widget.EnergyCardWidget"
+            android:exported="true"
+            android:label="@string/widget_energy_card">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/energy_card_widget_info" />
         </receiver>
 
     </application>

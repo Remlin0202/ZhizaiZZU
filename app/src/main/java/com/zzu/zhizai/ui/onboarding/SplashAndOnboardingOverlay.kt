@@ -683,14 +683,6 @@ fun FirstLaunchSplashOverlay(
                     shape = RoundedCornerShape(emblemSizeDp * activeCornerRatio),
                     shadowElevation = if (isFullIntro) 10.dp else lerpDp(10.dp, 3.dp, flightT),
                     color = Color.Transparent,
-                    border = BorderStroke(
-                        width = if (isFullIntro) 1.dp else lerpDp(1.dp, 1.5.dp, flightT),
-                        color = lerp(
-                            scheme.outlineVariant.copy(alpha = 0.45f),
-                            scheme.primary.copy(alpha = 0.55f),
-                            flightT,
-                        ),
-                    ),
                     modifier = Modifier
                         .matchParentSize()
                         .graphicsLayer {
@@ -1040,7 +1032,6 @@ private fun OnboardingStepBuddyMorph() {
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = scheme.surface,
-            border = BorderStroke(1.dp, scheme.outlineVariant),
             shadowElevation = 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
@@ -1049,7 +1040,7 @@ private fun OnboardingStepBuddyMorph() {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(scheme.surfaceContainerLowest)
+                    .background(scheme.background)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -1130,7 +1121,6 @@ private fun OnboardingStepBuddyMorph() {
                         Surface(
                             shape = CircleShape,
                             color = scheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, scheme.outlineVariant),
                             modifier = Modifier.height(34.dp),
                         ) {
                             Row(
@@ -1160,7 +1150,6 @@ private fun OnboardingStepBuddyMorph() {
                     Surface(
                         shape = RoundedCornerShape(lerpDp(28.dp, 16.dp, morphFraction)),
                         color = scheme.surface,
-                        border = BorderStroke(1.dp, scheme.outlineVariant),
                         shadowElevation = (10f * morphFraction).dp,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1385,10 +1374,6 @@ private fun OnboardingStepOneHandDock(
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = if (selected) scheme.primaryContainer else scheme.surface,
-                            border = BorderStroke(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) scheme.primary else scheme.outlineVariant,
-                            ),
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(18.dp))
@@ -1456,7 +1441,6 @@ private fun DockLivePreviewMiniPhone(selectedMode: DockLayoutMode) {
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = scheme.surface,
-        border = BorderStroke(1.dp, scheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
             .height(148.dp),
@@ -1464,7 +1448,7 @@ private fun DockLivePreviewMiniPhone(selectedMode: DockLayoutMode) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(scheme.surfaceContainerLowest)
+                .background(scheme.background)
                 .padding(12.dp),
         ) {
             val leftContentPad by animateDpAsState(
@@ -1535,7 +1519,6 @@ private fun DockLivePreviewMiniPhone(selectedMode: DockLayoutMode) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = scheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f)),
                 shadowElevation = 4.dp,
                 modifier = Modifier
                     .align(dockAlign)
@@ -1642,7 +1625,6 @@ private fun OnboardingFeatureCard(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = scheme.surface,
-        border = BorderStroke(1.dp, scheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(

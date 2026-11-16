@@ -33,7 +33,7 @@ import com.zzu.zhizai.data.news.CampusNewsScraper
 import com.zzu.zhizai.data.news.NewsRepository
 import com.zzu.zhizai.data.prefs.AppPrefsStore
 import com.zzu.zhizai.data.room.RoomCatalog
-import com.zzu.zhizai.widget.UnifiedTimelineWidget
+import com.zzu.zhizai.widget.WidgetUpdater
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.Json
 import java.util.concurrent.TimeUnit
@@ -277,7 +277,7 @@ class AppGraph(private val context: Context) {
     }
 
     fun notifyWidgetsUpdated() {
-        UnifiedTimelineWidget.requestUpdate(context)
+        WidgetUpdater.requestUpdateAll(context)
     }
 
     // 插件注册中心（接入用户在「智友插件中心」的实时开关状态）

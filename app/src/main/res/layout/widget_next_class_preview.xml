@@ -54,7 +54,7 @@
             android:gravity="center"
             android:includeFontPadding="false"
             android:text="3"
-            android:textColor="@color/widget_accent"
+            android:textColor="@android:color/white"
             android:textSize="@dimen/widget_bubble_text"
             android:textStyle="bold" />
     </LinearLayout>

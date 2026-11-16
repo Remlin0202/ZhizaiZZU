@@ -16,6 +16,7 @@ import com.zzu.zhizai.ui.assistant.clampedDragOffset
 import com.zzu.zhizai.ui.assistant.computeBallBottomGap
 import com.zzu.zhizai.ui.assistant.computeBallScale
 import com.zzu.zhizai.ui.assistant.computeMorphWindowGeometry
+import com.zzu.zhizai.ui.assistant.computeTransformedSlotCenter
 import com.zzu.zhizai.ui.assistant.computeOrbPlacement
 import com.zzu.zhizai.ui.assistant.cubicEaseInOut
 import com.zzu.zhizai.ui.assistant.sampleSwayOffsetRatio
@@ -274,6 +275,30 @@ class AssistantBallAndAgentStateTest {
         assertEquals(-20f, end.translationX, 0.001f)
         assertEquals(12f, end.translationY, 0.001f)
         assertEquals(0.85f, end.alpha, 0.001f)
+
+        val settledSlot = computeTransformedSlotCenter(
+            windowCenter = Offset(500f, 700f),
+            windowSize = IntSize(900, 1200),
+            slotLocalOffsetInSurface = Offset(96f, 84f),
+            scaleX = 1f,
+            scaleY = 1f,
+            translationX = 0f,
+            translationY = 0f,
+        )
+        assertEquals(146f, settledSlot.x, 0.01f)
+        assertEquals(184f, settledSlot.y, 0.01f)
+
+        val scaledSlot = computeTransformedSlotCenter(
+            windowCenter = Offset(500f, 700f),
+            windowSize = IntSize(900, 1200),
+            slotLocalOffsetInSurface = Offset(96f, 84f),
+            scaleX = 0.9f,
+            scaleY = 0.9f,
+            translationX = 10f,
+            translationY = -20f,
+        )
+        assertEquals(500f + 10f + (146f - 500f) * 0.9f, scaledSlot.x, 0.01f)
+        assertEquals(700f - 20f + (184f - 700f) * 0.9f, scaledSlot.y, 0.01f)
     }
 
     @Test

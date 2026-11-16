@@ -5,6 +5,7 @@ import android.util.Log
 import app.rive.runtime.kotlin.core.Rive
 import com.zzu.zhizai.core.AppGraph
 import com.zzu.zhizai.ui.assistant.RiveRuntime
+import com.zzu.zhizai.widget.WidgetUpdater
 
 class ZhizaiApplication : Application() {
 
@@ -21,5 +22,9 @@ class ZhizaiApplication : Application() {
             .onFailure { Log.e("ZhizaiApplication", "Rive 原生库加载失败，悬浮球将降级为占位", it) }
             .isSuccess
         appGraph = AppGraph.get(this)
+        if (WidgetUpdater.hasAnyActiveWidgets(this)) {
+            WidgetUpdater.ensurePeriodicRefresh(this)
+            WidgetUpdater.requestUpdateAll(this)
+        }
     }
 }

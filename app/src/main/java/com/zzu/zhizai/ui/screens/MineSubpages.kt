@@ -3,7 +3,6 @@ package com.zzu.zhizai.ui.screens
 import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -182,7 +181,6 @@ private fun PluginHubSubpage(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = scheme.primaryContainer.copy(alpha = 0.72f),
-                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -236,7 +234,6 @@ private fun PluginHubSubpage(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = scheme.surfaceVariant.copy(alpha = 0.55f),
-                border = BorderStroke(1.dp, scheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -277,7 +274,6 @@ private fun PluginCard(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = if (enabled) scheme.surface else scheme.surfaceVariant.copy(alpha = 0.42f),
-        border = BorderStroke(1.dp, scheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -385,7 +381,6 @@ private fun LlmConfigSubpage(appGraph: AppGraph) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = scheme.surface,
-                border = BorderStroke(1.dp, scheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -551,7 +546,6 @@ private fun ProfileAndDormSubpage(appGraph: AppGraph) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = scheme.surface,
-                border = BorderStroke(1.dp, scheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -585,7 +579,6 @@ private fun ProfileAndDormSubpage(appGraph: AppGraph) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = scheme.surface,
-                border = BorderStroke(1.dp, scheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -701,7 +694,6 @@ private fun ProfileAndDormSubpage(appGraph: AppGraph) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = scheme.surface,
-                border = BorderStroke(1.dp, scheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -804,7 +796,6 @@ private fun AppearanceSubpage(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = scheme.surface,
-                border = BorderStroke(1.dp, scheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -845,7 +836,6 @@ private fun AppearanceSubpage(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = scheme.surface,
-                border = BorderStroke(1.dp, scheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -876,7 +866,6 @@ private fun AppearanceSubpage(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = scheme.surface,
-                border = BorderStroke(1.dp, scheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -943,7 +932,6 @@ private fun AppearanceSubpage(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = scheme.surfaceVariant.copy(alpha = 0.55f),
-                border = BorderStroke(1.dp, scheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
@@ -1017,7 +1005,6 @@ private fun AvoidPolicyOption(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (selected) scheme.primaryContainer.copy(alpha = 0.65f) else scheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, if (selected) scheme.primary else scheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))

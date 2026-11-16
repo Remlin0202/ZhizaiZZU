@@ -11,7 +11,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -194,7 +193,6 @@ fun FloatingDockOverlay(
                     color = scheme.surface.copy(alpha = 0.94f),
                     tonalElevation = 4.dp,
                     shadowElevation = 10.dp,
-                    border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.85f)),
                     modifier = Modifier.onSizeChanged { onDockWidthChanged(it.width) },
                 ) {
                     Row(
@@ -277,7 +275,6 @@ private fun VerticalEdgeDockOverlay(
             color = scheme.surface.copy(alpha = 0.94f),
             tonalElevation = 0.dp,
             shadowElevation = 10.dp,
-            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.8f)),
             modifier = Modifier.width(56.dp),
         ) {
             Column(

@@ -1,7 +1,9 @@
 package com.zzu.zhizai
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import com.zzu.zhizai.widget.WidgetUpdater
 import android.widget.Toast
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
@@ -119,8 +121,12 @@ internal object ProcessLaunchState {
 
 class MainActivity : ComponentActivity() {
 
+    private var pendingWidgetDest by mutableStateOf<String?>(null)
+    private var widgetDestNonce by mutableLongStateOf(0L)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleWidgetIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
                 AndroidColor.TRANSPARENT,
@@ -136,23 +142,77 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
+            LaunchedEffect(uiPrefs.dynamicColorEnabled) {
+                appGraph.notifyWidgetsUpdated()
+            }
             ZhizaiTheme(dynamicColor = uiPrefs.dynamicColorEnabled) {
-                MainAppScaffold(appGraph = appGraph)
+                MainAppScaffold(
+                    appGraph = appGraph,
+                    widgetDest = pendingWidgetDest,
+                    widgetDestNonce = widgetDestNonce,
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWidgetIntent(intent)
+    }
+
+    private fun handleWidgetIntent(intent: Intent?) {
+        val dest = intent?.getStringExtra(WidgetUpdater.EXTRA_DEST)?.takeIf { it.isNotBlank() } ?: return
+        pendingWidgetDest = dest
+        widgetDestNonce += 1L
+        intent.removeExtra(WidgetUpdater.EXTRA_DEST)
     }
 }
 
 @Composable
-fun MainAppScaffold(appGraph: AppGraph) {
+fun MainAppScaffold(
+    appGraph: AppGraph,
+    widgetDest: String? = null,
+    widgetDestNonce: Long = 0L,
+) {
     val scheme = MaterialTheme.colorScheme
     val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
     val pendingReminder by appGraph.agentEngine.pendingReminder.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableStateOf(DockTab.TODAY) }
     var activeSubpage by remember { mutableStateOf<MineSubpage?>(null) }
+    var requestedHomeSegment by remember { mutableStateOf<Int?>(null) }
+    var homeSegmentNonce by remember { mutableLongStateOf(0L) }
 
     var assistantOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(widgetDestNonce) {
+        if (widgetDestNonce > 0L && !widgetDest.isNullOrBlank()) {
+            assistantOpen = false
+            activeSubpage = null
+            when (widgetDest) {
+                WidgetUpdater.DEST_TODAY -> {
+                    selectedTab = DockTab.TODAY
+                    requestedHomeSegment = 0
+                    homeSegmentNonce += 1L
+                }
+                WidgetUpdater.DEST_TODO -> {
+                    selectedTab = DockTab.TODAY
+                    requestedHomeSegment = 1
+                    homeSegmentNonce += 1L
+                }
+                WidgetUpdater.DEST_SCHEDULE -> {
+                    selectedTab = DockTab.TODAY
+                    requestedHomeSegment = 2
+                    homeSegmentNonce += 1L
+                }
+                WidgetUpdater.DEST_ENERGY,
+                WidgetUpdater.DEST_CARD -> {
+                    selectedTab = DockTab.MINE
+                }
+            }
+        }
+    }
     var initialChatPrompt by remember { mutableStateOf<String?>(null) }
     var promptNonce by remember { mutableLongStateOf(0L) }
     var autoSendInitial by remember { mutableStateOf(false) }
@@ -180,6 +240,7 @@ fun MainAppScaffold(appGraph: AppGraph) {
     var dockWidthPx by remember { mutableIntStateOf(0) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var orbCenterInWindow by remember { mutableStateOf(Offset.Zero) }
+    var orbSlotCenterInWindow by remember { mutableStateOf(Offset.Zero) }
     var orbVisualSizePx by remember { mutableFloatStateOf(0f) }
 
     // 根级滚动监测：滚动中「智友」伴侣球自动半贴边让位，停稳 850ms 后丝滑回位
@@ -427,6 +488,8 @@ fun MainAppScaffold(appGraph: AppGraph) {
                         DockTab.TODAY -> HomeScreen(
                             appGraph = appGraph,
                             reserveTopOrbSpace = tabReserveTopOrbSpace,
+                            requestedSegment = requestedHomeSegment,
+                            segmentRequestNonce = homeSegmentNonce,
                             onNavigateToChat = openMorphWithPrompt,
                         )
                         DockTab.RADAR -> NewsRadarScreen(
@@ -466,7 +529,36 @@ fun MainAppScaffold(appGraph: AppGraph) {
                 },
         )
 
-        // 「智友」伴侣球：完整初次引导期暂缓挂载，日常启动期先隐形预定位再平滑接管飞行落点
+        // 从伴侣球唤起的顶部 3/4 悬浮AI窗口（置于小球底层，飞行期间小球始终在其之上平滑归位左上角）
+        MorphAssistantWindow(
+            appGraph = appGraph,
+            visible = assistantOpen,
+            initialPrompt = initialChatPrompt,
+            promptNonce = promptNonce,
+            autoSendInitial = autoSendInitial,
+            orbCenterInWindow = orbCenterInWindow,
+            orbVisualSizePx = orbVisualSizePx,
+            containerSize = containerSize,
+            enabledPluginCount = enabledPluginCount,
+            totalPluginCount = allPlugins.size,
+            predictiveBackProgress = if (assistantOpen) backProgress else 0f,
+            predictiveSwipeFromRight = backSwipeFromRight,
+            predictiveTouchDeltaY = backTouchDeltaY,
+            onOrbSlotCenterInWindow = { slot -> orbSlotCenterInWindow = slot },
+            onDismiss = { assistantOpen = false },
+            onOpenPluginHub = {
+                assistantOpen = false
+                selectedTab = DockTab.MINE
+                activeSubpage = MineSubpage.PLUGINS
+            },
+            onOpenLlmSettings = {
+                assistantOpen = false
+                selectedTab = DockTab.MINE
+                activeSubpage = MineSubpage.LLM
+            },
+        )
+
+        // 「智友」伴侣球：绘制于对话浮窗之上，打开时保持 Rive 动画飞入左上角头像槽位
         val mountAssistantBall = !showOnboardingTutorial && (!showIntroSplash || dailyIntroActive)
         if (mountAssistantBall) {
             AssistantBallOverlay(
@@ -481,39 +573,13 @@ fun MainAppScaffold(appGraph: AppGraph) {
                 containerSize = containerSize,
                 externalVisibilityAlpha = if (dailyIntroActive) dailySplashTransition.targetOrbAlpha else 1f,
                 skipAppearAnimation = !splashIsFullIntro,
+                chatSlotCenterInWindow = orbSlotCenterInWindow,
                 onOrbCenterInWindow = { center -> orbCenterInWindow = center },
                 onOrbVisualSizePx = { sizePx -> orbVisualSizePx = sizePx },
                 onReminderTap = openMorphPlain,
                 onTap = openMorphPlain,
             )
         }
-
-        // 从伴侣球原位连续形变展开的顶部 3/4 悬浮AI窗口
-        MorphAssistantWindow(
-            appGraph = appGraph,
-            visible = assistantOpen,
-            initialPrompt = initialChatPrompt,
-            promptNonce = promptNonce,
-            autoSendInitial = autoSendInitial,
-            orbCenterInWindow = orbCenterInWindow,
-            containerSize = containerSize,
-            enabledPluginCount = enabledPluginCount,
-            totalPluginCount = allPlugins.size,
-            predictiveBackProgress = if (assistantOpen) backProgress else 0f,
-            predictiveSwipeFromRight = backSwipeFromRight,
-            predictiveTouchDeltaY = backTouchDeltaY,
-            onDismiss = { assistantOpen = false },
-            onOpenPluginHub = {
-                assistantOpen = false
-                selectedTab = DockTab.MINE
-                activeSubpage = MineSubpage.PLUGINS
-            },
-            onOpenLlmSettings = {
-                assistantOpen = false
-                selectedTab = DockTab.MINE
-                activeSubpage = MineSubpage.LLM
-            },
-        )
 
         AnimatedVisibility(
             visible = showOnboardingTutorial,

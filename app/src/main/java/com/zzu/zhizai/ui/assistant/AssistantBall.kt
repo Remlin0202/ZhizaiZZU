@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -93,6 +94,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -805,6 +807,7 @@ fun AssistantBallOverlay(
     modifier: Modifier = Modifier,
     externalVisibilityAlpha: Float = 1f,
     skipAppearAnimation: Boolean = false,
+    chatSlotCenterInWindow: Offset = Offset.Zero,
     onOrbCenterInWindow: (Offset) -> Unit = {},
     onOrbVisualSizePx: (Float) -> Unit = {},
     onReminderTap: () -> Unit = {},
@@ -906,15 +909,27 @@ fun AssistantBallOverlay(
         label = "orbRetreatX",
     )
     val animatedRestingScale by animateFloatAsState(
-        targetValue = if (chatOpen) 0.42f else placement.restingScale,
+        targetValue = placement.restingScale,
         animationSpec = tween(240, easing = FastOutSlowInEasing),
         label = "orbScale",
     )
     val animatedRestingAlpha by animateFloatAsState(
-        targetValue = if (chatOpen) 0f else placement.restingAlpha,
+        targetValue = placement.restingAlpha,
         animationSpec = tween(190, easing = FastOutSlowInEasing),
         label = "orbAlpha",
     )
+    val flight = remember { Animatable(if (chatOpen) 1f else 0f) }
+    val latestChatSlotCenter by rememberUpdatedState(chatSlotCenterInWindow)
+    var restingOrbCenterInWindow by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(chatOpen) {
+        flight.animateTo(
+            targetValue = if (chatOpen) 1f else 0f,
+            animationSpec = tween(
+                durationMillis = if (chatOpen) 300 else 250,
+                easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f),
+            ),
+        )
+    }
     val appearScale by animateFloatAsState(
         targetValue = if (appeared) 1f else 0f,
         animationSpec = tween(320, easing = FastOutSlowInEasing),
@@ -1152,14 +1167,18 @@ fun AssistantBallOverlay(
                 .size(BALL_BASE_SIZE)
                 .onGloballyPositioned { coords ->
                     val pos = coords.positionInWindow()
-                    onOrbCenterInWindow(
-                        Offset(
-                            pos.x + coords.size.width / 2f,
-                            pos.y + coords.size.height / 2f,
-                        )
+                    val restingCenter = Offset(
+                        pos.x + coords.size.width / 2f,
+                        pos.y + coords.size.height / 2f,
                     )
+                    restingOrbCenterInWindow = restingCenter
+                    onOrbCenterInWindow(restingCenter)
                     onOrbVisualSizePx(coords.size.width * placement.restingScale * 0.90f)
-                }
+                },
+        ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
                 .semantics {
                     contentDescription = "智能伙伴智友"
                     stateDescription = when {
@@ -1169,21 +1188,45 @@ fun AssistantBallOverlay(
                     }
                 }
                 .graphicsLayer {
-                    val breathScale = 1f + 0.015f * sin(ambientAngle) * calmWeight +
-                        (if (isThinking) 0.025f * haloPulse else 0f)
-                    val finalScale = appearScale * animatedRestingScale * breathScale
-                    scaleX = finalScale * pressSquishX.value
-                    scaleY = finalScale * pressSquishY.value
-                    alpha = appearScale * animatedRestingAlpha * clampedExternalAlpha
+                    val f = flight.value.coerceIn(0f, 1f)
+                    val floatDamp = 1f - f * 0.85f
+                    val breathScale = 1f + (0.015f * sin(ambientAngle) * calmWeight +
+                        (if (isThinking) 0.025f * haloPulse else 0f)) * floatDamp
+                    val dockedScale = 32f / 84f
+                    val baseScale = lerp(animatedRestingScale, dockedScale, f)
+                    val finalScale = appearScale * baseScale * breathScale
+                    scaleX = finalScale * lerp(pressSquishX.value, 1f, f)
+                    scaleY = finalScale * lerp(pressSquishY.value, 1f, f)
+                    alpha = appearScale * lerp(animatedRestingAlpha, 1f, f) * clampedExternalAlpha
 
-                    val floatX = cos(ambientAngle * 0.5f) * 0.9.dp.toPx() * calmWeight
-                    val floatY = sin(ambientAngle) * 2.2.dp.toPx() * calmWeight
-                    val floatRot = sin(ambientAngle + 0.6f) * 2.0f * calmWeight
+                    val targetCenter = if (latestChatSlotCenter != Offset.Zero) {
+                        latestChatSlotCenter
+                    } else {
+                        Offset(
+                            x = (12 + 16 + 16).dp.toPx(),
+                            y = statusTopPx + (8 + 29).dp.toPx(),
+                        )
+                    }
+                    val deltaX = if (restingOrbCenterInWindow != Offset.Zero) {
+                        targetCenter.x - restingOrbCenterInWindow.x
+                    } else {
+                        0f
+                    }
+                    val deltaY = if (restingOrbCenterInWindow != Offset.Zero) {
+                        targetCenter.y - restingOrbCenterInWindow.y
+                    } else {
+                        0f
+                    }
+
+                    val floatX = cos(ambientAngle * 0.5f) * 0.9.dp.toPx() * calmWeight * floatDamp
+                    val floatY = sin(ambientAngle) * 2.2.dp.toPx() * calmWeight * floatDamp
+                    val floatRot = sin(ambientAngle + 0.6f) * 2.0f * calmWeight * floatDamp
                     val sway = sampleSwayOffsetRatio(mood, swayPhase.value)
 
-                    translationX = floatX + ballSizePx * sway.x
-                    translationY = floatY + hopOffsetDp.value.dp.toPx() + ballSizePx * sway.y
-                    rotationZ = dragLeanDeg.value + floatRot
+                    translationX = deltaX * f + floatX + ballSizePx * sway.x * lerp(1f, 0.38f, f)
+                    translationY = deltaY * f + floatY + hopOffsetDp.value.dp.toPx() * floatDamp +
+                        ballSizePx * sway.y * lerp(1f, 0.38f, f)
+                    rotationZ = dragLeanDeg.value * floatDamp + floatRot
 
                     transformOrigin = TransformOrigin(0.5f, 0.5f)
                 }
@@ -1210,6 +1253,8 @@ fun AssistantBallOverlay(
                         modifier = Modifier.fillMaxSize(),
                         factory = { context ->
                             RiveAnimationView(context).apply {
+                                isClickable = false
+                                isFocusable = false
                                 val loaded = runCatching {
                                     setRiveResource(
                                         resId = R.raw.assistant_ball,
@@ -1337,6 +1382,7 @@ fun AssistantBallOverlay(
                         }
                     }
             )
+        }
         }
         }
     }

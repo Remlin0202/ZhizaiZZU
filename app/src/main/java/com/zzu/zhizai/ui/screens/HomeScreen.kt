@@ -8,7 +8,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -101,6 +100,8 @@ private data class CourseDisplayItem(
 fun HomeScreen(
     appGraph: AppGraph,
     reserveTopOrbSpace: Boolean = false,
+    requestedSegment: Int? = null,
+    segmentRequestNonce: Long = 0L,
     onNavigateToChat: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -117,6 +118,11 @@ fun HomeScreen(
     val realCurrentWeek = remember(today) { appGraph.courseRepo.currentTeachingWeek(today) }
 
     var activeSegment by remember { mutableIntStateOf(0) } // 0=时间轴, 1=待办, 2=周课表
+    LaunchedEffect(segmentRequestNonce) {
+        if (segmentRequestNonce > 0L && requestedSegment != null) {
+            activeSegment = requestedSegment.coerceIn(0, 2)
+        }
+    }
     var selectedCategory by remember { mutableStateOf("全部") }
     var schedulePreviewWeek by remember { mutableIntStateOf(realCurrentWeek) }
     var scheduleSelectedDay by remember { mutableIntStateOf(today.dayOfWeek.value) }
@@ -602,7 +608,6 @@ private fun TodayHeader(
         Surface(
             shape = RoundedCornerShape(999.dp),
             color = if (loggedIn) scheme.secondaryContainer else scheme.surfaceVariant,
-            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.8f)),
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
                 .clickable(enabled = !isSyncing, onClick = onSyncOrLogin),
@@ -667,7 +672,6 @@ private fun TodayFocusHeroCard(
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = scheme.primaryContainer.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.55f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -829,7 +833,6 @@ private fun TodaySegmentedBar(
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = scheme.surfaceVariant.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.55f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -925,10 +928,6 @@ private fun TodayCourseCard(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = cardColor,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isOngoing) scheme.primary.copy(alpha = 0.45f) else scheme.outlineVariant,
-        ),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -1112,7 +1111,6 @@ private fun WeekSelectorCard(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = scheme.surface,
-        border = BorderStroke(1.dp, scheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
@@ -1225,7 +1223,6 @@ private fun EmptyTodayCard(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = scheme.surfaceVariant.copy(alpha = 0.48f),
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.8f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(

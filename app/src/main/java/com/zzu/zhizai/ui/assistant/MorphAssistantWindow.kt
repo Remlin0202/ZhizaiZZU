@@ -3,7 +3,6 @@ package com.zzu.zhizai.ui.assistant
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -46,8 +45,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
@@ -105,12 +108,35 @@ internal fun computeMorphWindowGeometry(
     )
 }
 
+internal fun computeTransformedSlotCenter(
+    windowCenter: Offset,
+    windowSize: IntSize,
+    slotLocalOffsetInSurface: Offset,
+    scaleX: Float,
+    scaleY: Float,
+    translationX: Float,
+    translationY: Float,
+): Offset {
+    if (windowSize.width <= 0 || windowSize.height <= 0 || windowCenter == Offset.Zero || slotLocalOffsetInSurface == Offset.Zero) {
+        return Offset.Zero
+    }
+    val surfaceTopLeft = Offset(
+        x = windowCenter.x - windowSize.width / 2f,
+        y = windowCenter.y - windowSize.height / 2f,
+    )
+    val settledSlot = surfaceTopLeft + slotLocalOffsetInSurface
+    return Offset(
+        x = windowCenter.x + translationX + (settledSlot.x - windowCenter.x) * scaleX,
+        y = windowCenter.y + translationY + (settledSlot.y - windowCenter.y) * scaleY,
+    )
+}
+
 private val MorphEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 
 /**
  * 顶部 3/4 悬浮形态「智友」对话窗：
- * - 从小球实时屏幕坐标丝滑形变呼出；
- * - 底部约 1/4 保持微暗通透空白区域，点击空白即刻收回到小球；
+ * - 柔和缩放上浮展开，配合悬浮球平滑飞入左上角槽位并保持 Rive 实时动画；
+ * - 底部约 1/4 保持微暗通透空白区域，点击空白或左上角头像均可收回到小球；
  * - 后台提问中途收起也不打断任务，完成后小球旁自动提示点开查看。
  */
 @Composable
@@ -121,12 +147,14 @@ fun MorphAssistantWindow(
     promptNonce: Long,
     autoSendInitial: Boolean,
     orbCenterInWindow: Offset,
+    orbVisualSizePx: Float = 0f,
     containerSize: IntSize,
     enabledPluginCount: Int,
     totalPluginCount: Int,
     predictiveBackProgress: Float,
     predictiveSwipeFromRight: Boolean,
     predictiveTouchDeltaY: Float,
+    onOrbSlotCenterInWindow: (Offset) -> Unit = {},
     onDismiss: () -> Unit,
     onOpenPluginHub: () -> Unit,
     onOpenLlmSettings: () -> Unit,
@@ -137,12 +165,12 @@ fun MorphAssistantWindow(
         if (visible) {
             morphFraction.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 330, easing = MorphEasing),
+                animationSpec = tween(durationMillis = 320, easing = MorphEasing),
             )
         } else {
             morphFraction.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 250, easing = MorphEasing),
+                animationSpec = tween(durationMillis = 240, easing = MorphEasing),
             )
         }
     }
@@ -153,7 +181,12 @@ fun MorphAssistantWindow(
     val scheme = MaterialTheme.colorScheme
     val statusTopPx = WindowInsets.statusBars.getTop(density)
     val imeBottomPx = WindowInsets.ime.getBottom(density)
-    val orbDiameterPx = with(density) { 60.dp.toPx() }
+    val effectiveOrbDiameterPx = if (orbVisualSizePx > 0f) {
+        orbVisualSizePx
+    } else {
+        with(density) { (84.dp * 0.68f * 0.90f).toPx() }
+    }
+    val riseOffsetPx = with(density) { 14.dp.toPx() }
 
     val targetHeightDp = with(density) {
         val totalPx = if (containerSize.height > 0) containerSize.height.toFloat() else 2200f
@@ -165,6 +198,8 @@ fun MorphAssistantWindow(
 
     var windowCenterInWindow by remember { mutableStateOf(Offset.Zero) }
     var windowSizePx by remember { mutableStateOf(IntSize.Zero) }
+    var surfaceInnerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var slotLocalOffsetInSurface by remember { mutableStateOf(Offset.Zero) }
 
     val backP = predictiveBackProgress.coerceIn(0f, 1f)
     val predictiveScale = 1f - 0.12f * backP
@@ -172,19 +207,47 @@ fun MorphAssistantWindow(
     val predictiveShiftY = predictiveTouchDeltaY * backP
     val predictiveAlpha = 1f - 0.14f * backP
 
-    val geom = computeMorphWindowGeometry(
-        morphFraction = morphFraction.value,
-        orbCenter = orbCenterInWindow,
+    val p = morphFraction.value.coerceIn(0f, 1f)
+    // 窗口采用柔和缩放 + 轻度上浮展开，让位于上方绘制的 Rive 小球飞入左上角槽位时不发生边角错拍；
+    // 保留 computeMorphWindowGeometry 以供几何单测与尺寸对齐使用。
+    @Suppress("UNUSED_VARIABLE")
+    val legacyMorphRef = remember(p, orbCenterInWindow, windowCenterInWindow, windowSizePx, effectiveOrbDiameterPx) {
+        computeMorphWindowGeometry(
+            morphFraction = p,
+            orbCenter = orbCenterInWindow,
+            windowCenter = windowCenterInWindow,
+            windowSize = windowSizePx,
+            orbDiameterPx = effectiveOrbDiameterPx,
+        )
+    }
+    val winScale = lerp(0.92f, 1f, p) * predictiveScale
+    val winTx = predictiveShiftX
+    val winTy = lerp(riseOffsetPx, 0f, p) + predictiveShiftY
+    val winAlpha = ((p - 0.04f) / 0.30f).coerceIn(0f, 1f) * predictiveAlpha
+
+    val analyticalFallbackSlot = remember(density, statusTopPx, winScale, winTx, winTy) {
+        Offset(
+            x = with(density) { (12 + 16 + 16).dp.toPx() },
+            y = statusTopPx + with(density) { (8 + 29).dp.toPx() },
+        )
+    }
+    val liveSlotCenter = computeTransformedSlotCenter(
         windowCenter = windowCenterInWindow,
         windowSize = windowSizePx,
-        orbDiameterPx = orbDiameterPx,
-        predictiveScale = predictiveScale,
-        predictiveShiftX = predictiveShiftX,
-        predictiveShiftY = predictiveShiftY,
-        predictiveAlpha = predictiveAlpha,
-    )
+        slotLocalOffsetInSurface = slotLocalOffsetInSurface,
+        scaleX = winScale,
+        scaleY = winScale,
+        translationX = winTx,
+        translationY = winTy,
+    ).let { measured ->
+        if (measured != Offset.Zero) measured else analyticalFallbackSlot
+    }
 
-    val cornerRadius = lerp(52f, 32f, morphFraction.value).dp
+    LaunchedEffect(liveSlotCenter) {
+        onOrbSlotCenterInWindow(liveSlotCenter)
+    }
+
+    val cornerRadius = lerp(24f, 32f, p).dp
     val windowShape = RoundedCornerShape(cornerRadius)
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -192,7 +255,7 @@ fun MorphAssistantWindow(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.28f * morphFraction.value * (1f - backP * 0.7f)))
+                .background(Color.Black.copy(alpha = 0.28f * p * (1f - backP * 0.7f)))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -200,7 +263,7 @@ fun MorphAssistantWindow(
                 ) { onDismiss() },
         )
 
-        Surface(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.statusBars)
@@ -213,46 +276,65 @@ fun MorphAssistantWindow(
                         pos.x + coords.size.width / 2f,
                         pos.y + coords.size.height / 2f,
                     )
-                }
-                .graphicsLayer {
-                    scaleX = geom.scaleX
-                    scaleY = geom.scaleY
-                    translationX = geom.translationX
-                    translationY = geom.translationY
-                    alpha = geom.alpha
-                    transformOrigin = TransformOrigin.Center
-                }
-                // 吞掉窗口内部空白点击，防止误触穿透到底部遮罩关闭
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                ),
-            shape = windowShape,
-            color = scheme.background,
-            tonalElevation = 0.dp,
-            shadowElevation = 12.dp,
-            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+                },
         ) {
-            Column(
+            Surface(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(windowShape),
+                    .graphicsLayer {
+                        scaleX = winScale
+                        scaleY = winScale
+                        translationX = winTx
+                        translationY = winTy
+                        alpha = winAlpha
+                        transformOrigin = TransformOrigin.Center
+                    }
+                    // 吞掉窗口内部空白点击，防止误触穿透到底部遮罩关闭
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+                shape = windowShape,
+                color = scheme.background,
+                tonalElevation = 0.dp,
+                shadowElevation = 12.dp,
             ) {
-                // 顶栏：智友同源头像 + 挂载插件实时胶囊 + 清空 + 收起回球
-                Row(
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .background(scheme.surface)
-                        .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .fillMaxSize()
+                        .clip(windowShape)
+                        .onGloballyPositioned { coords -> surfaceInnerCoords = coords },
                 ) {
+                    // 顶栏：左上角 32dp 活体 Rive 伴侣球着陆槽 + 挂载插件实时胶囊 + 清空 + 收起回球
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(scheme.surface)
+                            .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        ZhiyouMiniAvatar(size = 32.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .onGloballyPositioned { slotCoords ->
+                                        val parent = surfaceInnerCoords
+                                        if (parent != null && parent.isAttached && slotCoords.isAttached) {
+                                            slotLocalOffsetInSurface = parent.localPositionOf(
+                                                slotCoords,
+                                                Offset(slotCoords.size.width / 2f, slotCoords.size.height / 2f),
+                                            )
+                                        }
+                                    }
+                                    .semantics { contentDescription = "收回到小球" }
+                                    .clickable(role = Role.Button, onClick = onDismiss),
+                                contentAlignment = Alignment.Center,
+                            ) {}
                         Text("智友", fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold)
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -323,6 +405,7 @@ fun MorphAssistantWindow(
                     },
                     modifier = Modifier.weight(1f),
                 )
+                }
             }
         }
     }
