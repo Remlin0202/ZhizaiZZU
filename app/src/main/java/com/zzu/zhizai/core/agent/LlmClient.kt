@@ -4,11 +4,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -22,13 +24,15 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
 /**
- * 大模型 API 客户端 (端侧直连云端，零自建中转服务器)
- * 兼容 DeepSeek / OpenAI / 通义千问等所有标准兼容格式 API
+ * 大模型 API 客户端（端侧直连云端，零自建中转服务器）。
+ * 统一兼容 OpenAI Chat Completions（DeepSeek / 通义千问 / Kimi / GLM / 硅基流动 / OpenAI 等）、
+ * Anthropic Messages 以及 Google Gemini 三种主流协议与模型目录拉取。
  */
 class LlmClient(
     private var baseUrl: String = "https://api.deepseek.com/v1",
     private var apiKey: String = "",
-    private var model: String = "deepseek-chat"
+    private var model: String = "deepseek-chat",
+    private var protocol: LlmProtocol = LlmProtocol.OPENAI_CHAT,
 ) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -42,15 +46,22 @@ class LlmClient(
         encodeDefaults = true
     }
 
-    fun updateConfig(newBaseUrl: String, newApiKey: String, newModel: String) {
+    fun updateConfig(
+        newBaseUrl: String,
+        newApiKey: String,
+        newModel: String,
+        newProtocol: LlmProtocol = protocol,
+    ) {
         if (newBaseUrl.isNotBlank()) baseUrl = newBaseUrl.trim().trimEnd('/')
         apiKey = newApiKey.trim()
         if (newModel.isNotBlank()) model = newModel.trim()
+        protocol = newProtocol
     }
 
     fun currentBaseUrl(): String = baseUrl
     fun currentApiKey(): String = apiKey
     fun currentModel(): String = model
+    fun currentProtocol(): LlmProtocol = protocol
 
     fun isConfigured(): Boolean = apiKey.isNotBlank()
 
@@ -59,38 +70,52 @@ class LlmClient(
      */
     suspend fun chatCompletion(
         messages: List<AgentMessage>,
-        tools: JsonArray? = null
+        tools: JsonArray? = null,
     ): Result<AgentMessage> = withContext(Dispatchers.IO) {
         try {
             if (!isConfigured()) {
-                return@withContext Result.failure(IllegalStateException("尚未配置大模型 API Key，请在设置中配置（默认支持 DeepSeek）"))
+                return@withContext Result.failure(
+                    IllegalStateException("尚未配置大模型 API Key，请在「我的 -> 大模型 API 引擎」中配置（默认推荐 DeepSeek）"),
+                )
             }
 
-            val url = if (baseUrl.endsWith("/chat/completions")) baseUrl else "$baseUrl/chat/completions"
+            when (protocol) {
+                LlmProtocol.OPENAI_CHAT -> callOpenAiChat(messages, tools)
+                LlmProtocol.ANTHROPIC_MESSAGES -> callAnthropicMessages(messages, tools)
+                LlmProtocol.GOOGLE_GEMINI -> callGeminiGenerateContent(messages, tools)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
-            val bodyJson = buildJsonObject {
-                put("model", model)
-                putJsonArray("messages") {
-                    messages.forEach { msg ->
-                        addJsonObject {
-                            put("role", msg.role)
-                            put("content", msg.content)
-                            if (msg.toolCallId != null) {
-                                put("tool_call_id", msg.toolCallId)
-                            }
-                            if (msg.name != null) {
-                                put("name", msg.name)
-                            }
-                            if (msg.toolCalls != null) {
-                                putJsonArray("tool_calls") {
-                                    msg.toolCalls.forEach { tc ->
-                                        addJsonObject {
-                                            put("id", tc.id)
-                                            put("type", tc.type)
-                                            putJsonObject("function") {
-                                                put("name", tc.function.name)
-                                                put("arguments", tc.function.arguments)
-                                            }
+    private fun callOpenAiChat(
+        messages: List<AgentMessage>,
+        tools: JsonArray?,
+    ): Result<AgentMessage> {
+        val url = resolveChatUrl(baseUrl, LlmProtocol.OPENAI_CHAT, model)
+        val bodyJson = buildJsonObject {
+            put("model", model)
+            putJsonArray("messages") {
+                messages.forEach { msg ->
+                    addJsonObject {
+                        put("role", msg.role)
+                        put("content", msg.content)
+                        if (msg.toolCallId != null) {
+                            put("tool_call_id", msg.toolCallId)
+                        }
+                        if (msg.name != null) {
+                            put("name", msg.name)
+                        }
+                        if (!msg.toolCalls.isNullOrEmpty()) {
+                            putJsonArray("tool_calls") {
+                                msg.toolCalls.forEach { tc ->
+                                    addJsonObject {
+                                        put("id", tc.id)
+                                        put("type", tc.type)
+                                        putJsonObject("function") {
+                                            put("name", tc.function.name)
+                                            put("arguments", tc.function.arguments)
                                         }
                                     }
                                 }
@@ -98,50 +123,216 @@ class LlmClient(
                         }
                     }
                 }
-                if (tools != null && tools.isNotEmpty()) {
-                    put("tools", tools)
-                    put("tool_choice", "auto")
-                }
+            }
+            if (tools != null && tools.isNotEmpty()) {
+                put("tools", tools)
+                put("tool_choice", "auto")
+            }
+            if (supportsTemperature(model)) {
                 put("temperature", 0.5)
             }
+        }
 
-            val request = Request.Builder()
-                .url(url)
-                .addHeader("Authorization", "Bearer $apiKey")
-                .addHeader("Content-Type", "application/json")
-                .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
-                .build()
+        val responseStr = executeJsonPost(
+            url = url,
+            headers = authHeaders(LlmProtocol.OPENAI_CHAT, apiKey),
+            bodyJson = bodyJson,
+        ).getOrElse { return Result.failure(it) }
 
-            client.newCall(request).execute().use { response ->
-                val responseStr = response.body?.string() ?: ""
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(Exception("API 请求失败 (${response.code}): $responseStr"))
+        val root = json.parseToJsonElement(responseStr).jsonObject
+        val choice = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+        val messageObj = choice?.get("message")?.jsonObject
+            ?: return Result.failure(Exception("无法解析模型返回的消息结构"))
+
+        val role = messageObj["role"]?.jsonPrimitive?.contentOrNull ?: "assistant"
+        val contentElem = messageObj["content"]
+        val content = if (contentElem == null || contentElem is JsonNull) {
+            ""
+        } else {
+            contentElem.jsonPrimitive.contentOrNull ?: ""
+        }
+
+        val toolCallsList = messageObj["tool_calls"]?.jsonArray?.mapNotNull { tcElem ->
+            val tc = tcElem.jsonObject
+            val fn = tc["function"]?.jsonObject ?: return@mapNotNull null
+            val fnName = fn["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val fnArgs = fn["arguments"]?.jsonPrimitive?.contentOrNull ?: "{}"
+            val id = tc["id"]?.jsonPrimitive?.contentOrNull ?: "call_${fnName}_${System.nanoTime()}"
+            ToolCall(id = id, function = FunctionCall(name = fnName, arguments = fnArgs))
+        }
+
+        return Result.success(
+            AgentMessage(
+                role = role,
+                content = content,
+                toolCalls = toolCallsList?.takeIf { it.isNotEmpty() },
+            ),
+        )
+    }
+
+    private fun callAnthropicMessages(
+        messages: List<AgentMessage>,
+        tools: JsonArray?,
+    ): Result<AgentMessage> {
+        val url = resolveChatUrl(baseUrl, LlmProtocol.ANTHROPIC_MESSAGES, model)
+        val systemText = messages
+            .filter { it.role == "system" }
+            .joinToString("\n\n") { it.content.trim() }
+            .trim()
+
+        val convertedMessages = buildAnthropicMessages(messages)
+        val convertedTools = convertToolsToAnthropic(tools)
+
+        val bodyJson = buildJsonObject {
+            put("model", model)
+            put("max_tokens", 2048)
+            if (systemText.isNotBlank()) {
+                put("system", systemText)
+            }
+            put("messages", convertedMessages)
+            if (convertedTools.isNotEmpty()) {
+                put("tools", convertedTools)
+            }
+        }
+
+        val responseStr = executeJsonPost(
+            url = url,
+            headers = authHeaders(LlmProtocol.ANTHROPIC_MESSAGES, apiKey),
+            bodyJson = bodyJson,
+        ).getOrElse { return Result.failure(it) }
+
+        val root = json.parseToJsonElement(responseStr).jsonObject
+        val contentArr = root["content"]?.jsonArray
+            ?: return Result.failure(Exception("无法解析 Anthropic 返回的内容结构"))
+
+        val textParts = mutableListOf<String>()
+        val toolCalls = mutableListOf<ToolCall>()
+        contentArr.forEachIndexed { index, elem ->
+            val block = elem.jsonObject
+            when (block["type"]?.jsonPrimitive?.contentOrNull) {
+                "text" -> {
+                    val t = block["text"]?.jsonPrimitive?.contentOrNull
+                    if (!t.isNullOrEmpty()) textParts += t
                 }
-
-                val root = json.parseToJsonElement(responseStr).jsonObject
-                val choice = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
-                val messageObj = choice?.get("message")?.jsonObject
-                    ?: return@withContext Result.failure(Exception("无法解析模型返回的消息结构"))
-
-                val role = messageObj["role"]?.jsonPrimitive?.content ?: "assistant"
-                val content = messageObj["content"]?.jsonPrimitive?.content ?: ""
-
-                val toolCallsList = messageObj["tool_calls"]?.jsonArray?.map { tcElem ->
-                    val tc = tcElem.jsonObject
-                    val id = tc["id"]?.jsonPrimitive?.content ?: ""
-                    val fn = tc["function"]?.jsonObject
-                    val fnName = fn?.get("name")?.jsonPrimitive?.content ?: ""
-                    val fnArgs = fn?.get("arguments")?.jsonPrimitive?.content ?: "{}"
-                    ToolCall(id = id, function = FunctionCall(name = fnName, arguments = fnArgs))
-                }
-
-                Result.success(
-                    AgentMessage(
-                        role = role,
-                        content = content,
-                        toolCalls = if (toolCallsList.isNullOrEmpty()) null else toolCallsList
+                "tool_use" -> {
+                    val id = block["id"]?.jsonPrimitive?.contentOrNull ?: "toolu_$index"
+                    val name = block["name"]?.jsonPrimitive?.contentOrNull ?: return@forEachIndexed
+                    val inputObj = block["input"]?.toString() ?: "{}"
+                    toolCalls += ToolCall(
+                        id = id,
+                        function = FunctionCall(name = name, arguments = inputObj),
                     )
+                }
+            }
+        }
+
+        return Result.success(
+            AgentMessage(
+                role = "assistant",
+                content = textParts.joinToString(""),
+                toolCalls = toolCalls.takeIf { it.isNotEmpty() },
+            ),
+        )
+    }
+
+    private fun callGeminiGenerateContent(
+        messages: List<AgentMessage>,
+        tools: JsonArray?,
+    ): Result<AgentMessage> {
+        val url = resolveChatUrl(baseUrl, LlmProtocol.GOOGLE_GEMINI, model)
+        val systemText = messages
+            .filter { it.role == "system" }
+            .joinToString("\n\n") { it.content.trim() }
+            .trim()
+
+        val contents = buildGeminiContents(messages)
+        val declarations = convertToolsToGemini(tools)
+
+        val bodyJson = buildJsonObject {
+            if (systemText.isNotBlank()) {
+                putJsonObject("systemInstruction") {
+                    putJsonArray("parts") {
+                        addJsonObject { put("text", systemText) }
+                    }
+                }
+            }
+            put("contents", contents)
+            if (declarations.isNotEmpty()) {
+                putJsonArray("tools") {
+                    addJsonObject {
+                        put("functionDeclarations", declarations)
+                    }
+                }
+            }
+        }
+
+        val responseStr = executeJsonPost(
+            url = url,
+            headers = authHeaders(LlmProtocol.GOOGLE_GEMINI, apiKey),
+            bodyJson = bodyJson,
+        ).getOrElse { return Result.failure(it) }
+
+        val root = json.parseToJsonElement(responseStr).jsonObject
+        val parts = root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+            ?.get("content")?.jsonObject
+            ?.get("parts")?.jsonArray
+            ?: return Result.failure(Exception("无法解析 Gemini 返回的候选内容"))
+
+        val textParts = mutableListOf<String>()
+        val toolCalls = mutableListOf<ToolCall>()
+        parts.forEachIndexed { idx, elem ->
+            val part = elem.jsonObject
+            part["text"]?.jsonPrimitive?.contentOrNull?.let { t ->
+                if (t.isNotEmpty()) textParts += t
+            }
+            part["functionCall"]?.jsonObject?.let { fc ->
+                val name = fc["name"]?.jsonPrimitive?.contentOrNull ?: return@let
+                val argsJson = fc["args"]?.toString() ?: "{}"
+                toolCalls += ToolCall(
+                    id = "gemini_${idx}_$name",
+                    function = FunctionCall(name = name, arguments = argsJson),
                 )
+            }
+        }
+
+        return Result.success(
+            AgentMessage(
+                role = "assistant",
+                content = textParts.joinToString(""),
+                toolCalls = toolCalls.takeIf { it.isNotEmpty() },
+            ),
+        )
+    }
+
+    /**
+     * 拉取当前或草稿提供商的 `/models` 可用模型目录（对应 Harness「获取可用模型」）。
+     */
+    suspend fun fetchAvailableModels(
+        targetBaseUrl: String = baseUrl,
+        targetApiKey: String = apiKey,
+        targetProtocol: LlmProtocol = protocol,
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        try {
+            val cleanBase = targetBaseUrl.trim().trimEnd('/')
+            val cleanKey = targetApiKey.trim()
+            if (cleanBase.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("请先填写 API 地址"))
+            }
+            if (cleanKey.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("请先填写 API 密钥"))
+            }
+
+            val url = resolveModelsUrl(cleanBase, targetProtocol)
+            val raw = executeJsonGet(
+                url = url,
+                headers = authHeaders(targetProtocol, cleanKey),
+            ).getOrElse { return@withContext Result.failure(it) }
+
+            val models = parseModelsResponse(raw, targetProtocol)
+            if (models.isEmpty()) {
+                Result.failure(Exception("接口未返回可用模型列表，可手动点击「+ 添加模型」"))
+            } else {
+                Result.success(models)
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -167,8 +358,6 @@ class LlmClient(
                 return@withContext Result.failure(IllegalStateException("尚未配置大模型 API Key，请先在「我的」设置中填入"))
             }
 
-            val url = if (baseUrl.endsWith("/chat/completions")) baseUrl else "$baseUrl/chat/completions"
-
             val prompt = """
                 你是一个专门服务高校学生的智能秘书。请分析这张来自微信/QQ群聊、班级通知或教务公告的截图。
                 请提取截图里最核心、最紧急的一条行动待办，并严格仅返回一个 JSON 对象（不要额外解释）：
@@ -180,50 +369,23 @@ class LlmClient(
                 }
             """.trimIndent()
 
-            val bodyJson = buildJsonObject {
-                put("model", model)
-                putJsonArray("messages") {
-                    addJsonObject {
-                        put("role", "user")
-                        putJsonArray("content") {
-                            addJsonObject {
-                                put("type", "text")
-                                put("text", prompt)
-                            }
-                            addJsonObject {
-                                put("type", "image_url")
-                                putJsonObject("image_url") {
-                                    put("url", "data:$mimeType;base64,$imageBase64")
-                                }
-                            }
-                        }
-                    }
-                }
+            val url = resolveChatUrl(baseUrl, protocol, model)
+            val bodyJson = buildVisionBody(protocol, model, prompt, imageBase64, mimeType)
+
+            val responseStr = executeJsonPost(
+                url = url,
+                headers = authHeaders(protocol, apiKey),
+                bodyJson = bodyJson,
+            ).getOrElse {
+                val msg = it.message ?: "请检查网络或视觉模型支持"
+                return@withContext Result.failure(Exception("截图视觉解析失败：${msg.take(200)}"))
             }
 
-            val request = Request.Builder()
-                .url(url)
-                .addHeader("Authorization", "Bearer $apiKey")
-                .addHeader("Content-Type", "application/json")
-                .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
-                .build()
+            val content = extractTextFromResponse(responseStr, protocol)
+            val draft = parseTodoDraftFromResponse(content)
+                ?: return@withContext Result.failure(Exception("模型未返回可识别的待办 JSON：${content.take(120)}"))
 
-            client.newCall(request).execute().use { response ->
-                val responseStr = response.body?.string() ?: ""
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(Exception("截图视觉解析失败 (${response.code}): ${responseStr.take(200)}"))
-                }
-
-                val root = json.parseToJsonElement(responseStr).jsonObject
-                val content = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
-                    ?.get("message")?.jsonObject
-                    ?.get("content")?.jsonPrimitive?.content ?: ""
-
-                val draft = parseTodoDraftFromResponse(content)
-                    ?: return@withContext Result.failure(Exception("模型未返回可识别的待办 JSON：$content"))
-
-                Result.success(draft)
-            }
+            Result.success(draft)
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -302,8 +464,382 @@ class LlmClient(
         )
     }
 
+    private fun executeJsonPost(
+        url: String,
+        headers: Map<String, String>,
+        bodyJson: JsonObject,
+    ): Result<String> {
+        val builder = Request.Builder()
+            .url(url)
+            .addHeader("Content-Type", "application/json")
+        headers.forEach { (k, v) -> builder.addHeader(k, v) }
+        val request = builder
+            .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val responseStr = response.body?.string() ?: ""
+            if (!response.isSuccessful) {
+                return Result.failure(Exception("API 请求失败 (${response.code}): ${responseStr.take(240)}"))
+            }
+            return Result.success(responseStr)
+        }
+    }
+
+    private fun executeJsonGet(
+        url: String,
+        headers: Map<String, String>,
+    ): Result<String> {
+        val builder = Request.Builder().url(url).get()
+        headers.forEach { (k, v) -> builder.addHeader(k, v) }
+        val request = builder.build()
+
+        client.newCall(request).execute().use { response ->
+            val responseStr = response.body?.string() ?: ""
+            if (!response.isSuccessful) {
+                return Result.failure(Exception("拉取模型目录失败 (${response.code}): ${responseStr.take(200)}"))
+            }
+            return Result.success(responseStr)
+        }
+    }
+
+    private fun authHeaders(protocol: LlmProtocol, key: String): Map<String, String> = when (protocol) {
+        LlmProtocol.OPENAI_CHAT -> mapOf("Authorization" to "Bearer $key")
+        LlmProtocol.ANTHROPIC_MESSAGES -> mapOf(
+            "x-api-key" to key,
+            "anthropic-version" to "2023-06-01",
+        )
+        LlmProtocol.GOOGLE_GEMINI -> mapOf("x-goog-api-key" to key)
+    }
+
+    private fun buildAnthropicMessages(messages: List<AgentMessage>): JsonArray {
+        val nonSystem = messages.filterNot { it.role == "system" }
+        return buildJsonArray {
+            var idx = 0
+            while (idx < nonSystem.size) {
+                val msg = nonSystem[idx]
+                when (msg.role) {
+                    "assistant" -> {
+                        addJsonObject {
+                            put("role", "assistant")
+                            if (msg.toolCalls.isNullOrEmpty()) {
+                                put("content", msg.content)
+                            } else {
+                                putJsonArray("content") {
+                                    if (msg.content.isNotBlank()) {
+                                        addJsonObject {
+                                            put("type", "text")
+                                            put("text", msg.content)
+                                        }
+                                    }
+                                    msg.toolCalls.forEach { tc ->
+                                        addJsonObject {
+                                            put("type", "tool_use")
+                                            put("id", tc.id)
+                                            put("name", tc.function.name)
+                                            put("input", parseJsonObjectOrEmpty(tc.function.arguments))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        idx++
+                    }
+
+                    "tool" -> {
+                        addJsonObject {
+                            put("role", "user")
+                            putJsonArray("content") {
+                                while (idx < nonSystem.size && nonSystem[idx].role == "tool") {
+                                    val tMsg = nonSystem[idx]
+                                    addJsonObject {
+                                        put("type", "tool_result")
+                                        put("tool_use_id", tMsg.toolCallId ?: "")
+                                        put("content", tMsg.content)
+                                    }
+                                    idx++
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        addJsonObject {
+                            put("role", "user")
+                            put("content", msg.content)
+                        }
+                        idx++
+                    }
+                }
+            }
+        }
+    }
+
+    private fun convertToolsToAnthropic(tools: JsonArray?): JsonArray {
+        if (tools == null || tools.isEmpty()) return buildJsonArray {}
+        return buildJsonArray {
+            tools.forEach { elem ->
+                val obj = elem.jsonObject
+                val fn = obj["function"]?.jsonObject ?: obj
+                val name = fn["name"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                val desc = fn["description"]?.jsonPrimitive?.contentOrNull ?: ""
+                val schema = fn["parameters"] ?: buildJsonObject { put("type", "object") }
+                addJsonObject {
+                    put("name", name)
+                    put("description", desc)
+                    put("input_schema", schema)
+                }
+            }
+        }
+    }
+
+    private fun buildGeminiContents(messages: List<AgentMessage>): JsonArray {
+        val nonSystem = messages.filterNot { it.role == "system" }
+        return buildJsonArray {
+            var idx = 0
+            while (idx < nonSystem.size) {
+                val msg = nonSystem[idx]
+                when (msg.role) {
+                    "assistant" -> {
+                        addJsonObject {
+                            put("role", "model")
+                            putJsonArray("parts") {
+                                if (msg.content.isNotBlank()) {
+                                    addJsonObject { put("text", msg.content) }
+                                }
+                                msg.toolCalls?.forEach { tc ->
+                                    addJsonObject {
+                                        putJsonObject("functionCall") {
+                                            put("name", tc.function.name)
+                                            put("args", parseJsonObjectOrEmpty(tc.function.arguments))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        idx++
+                    }
+
+                    "tool" -> {
+                        addJsonObject {
+                            put("role", "user")
+                            putJsonArray("parts") {
+                                while (idx < nonSystem.size && nonSystem[idx].role == "tool") {
+                                    val tMsg = nonSystem[idx]
+                                    addJsonObject {
+                                        putJsonObject("functionResponse") {
+                                            put("name", tMsg.name ?: "campus_tool")
+                                            putJsonObject("response") {
+                                                put("result", tMsg.content)
+                                            }
+                                        }
+                                    }
+                                    idx++
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        addJsonObject {
+                            put("role", "user")
+                            putJsonArray("parts") {
+                                addJsonObject { put("text", msg.content) }
+                            }
+                        }
+                        idx++
+                    }
+                }
+            }
+        }
+    }
+
+    private fun convertToolsToGemini(tools: JsonArray?): JsonArray {
+        if (tools == null || tools.isEmpty()) return buildJsonArray {}
+        return buildJsonArray {
+            tools.forEach { elem ->
+                val obj = elem.jsonObject
+                val fn = obj["function"]?.jsonObject ?: obj
+                val name = fn["name"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                val desc = fn["description"]?.jsonPrimitive?.contentOrNull ?: ""
+                val params = fn["parameters"]
+                addJsonObject {
+                    put("name", name)
+                    put("description", desc)
+                    if (params != null) {
+                        put("parameters", params)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun buildVisionBody(
+        protocol: LlmProtocol,
+        model: String,
+        prompt: String,
+        imageBase64: String,
+        mimeType: String,
+    ): JsonObject = when (protocol) {
+        LlmProtocol.OPENAI_CHAT -> buildJsonObject {
+            put("model", model)
+            putJsonArray("messages") {
+                addJsonObject {
+                    put("role", "user")
+                    putJsonArray("content") {
+                        addJsonObject {
+                            put("type", "text")
+                            put("text", prompt)
+                        }
+                        addJsonObject {
+                            put("type", "image_url")
+                            putJsonObject("image_url") {
+                                put("url", "data:$mimeType;base64,$imageBase64")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        LlmProtocol.ANTHROPIC_MESSAGES -> buildJsonObject {
+            put("model", model)
+            put("max_tokens", 1024)
+            putJsonArray("messages") {
+                addJsonObject {
+                    put("role", "user")
+                    putJsonArray("content") {
+                        addJsonObject {
+                            put("type", "image")
+                            putJsonObject("source") {
+                                put("type", "base64")
+                                put("media_type", mimeType)
+                                put("data", imageBase64)
+                            }
+                        }
+                        addJsonObject {
+                            put("type", "text")
+                            put("text", prompt)
+                        }
+                    }
+                }
+            }
+        }
+
+        LlmProtocol.GOOGLE_GEMINI -> buildJsonObject {
+            putJsonArray("contents") {
+                addJsonObject {
+                    put("role", "user")
+                    putJsonArray("parts") {
+                        addJsonObject { put("text", prompt) }
+                        addJsonObject {
+                            putJsonObject("inlineData") {
+                                put("mimeType", mimeType)
+                                put("data", imageBase64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun extractTextFromResponse(responseStr: String, protocol: LlmProtocol): String {
+        val root = json.parseToJsonElement(responseStr).jsonObject
+        return when (protocol) {
+            LlmProtocol.OPENAI_CHAT -> root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+                ?.get("message")?.jsonObject
+                ?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
+
+            LlmProtocol.ANTHROPIC_MESSAGES -> root["content"]?.jsonArray
+                ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
+                ?.joinToString("")
+                .orEmpty()
+
+            LlmProtocol.GOOGLE_GEMINI -> root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+                ?.get("content")?.jsonObject
+                ?.get("parts")?.jsonArray
+                ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
+                ?.joinToString("")
+                .orEmpty()
+        }
+    }
+
+    private fun parseJsonObjectOrEmpty(rawArgs: String): JsonObject = try {
+        lenientJson.parseToJsonElement(rawArgs.ifBlank { "{}" }).jsonObject
+    } catch (_: Exception) {
+        buildJsonObject {}
+    }
+
+    private fun supportsTemperature(modelId: String): Boolean {
+        val lower = modelId.lowercase()
+        return !lower.startsWith("o1") &&
+            !lower.startsWith("o3") &&
+            !lower.startsWith("o4") &&
+            !lower.startsWith("gpt-5") &&
+            !lower.contains("reasoner")
+    }
+
     companion object {
         private val lenientJson = Json { ignoreUnknownKeys = true; isLenient = true }
+
+        internal fun resolveChatUrl(baseUrl: String, protocol: LlmProtocol, model: String): String {
+            val clean = baseUrl.trim().trimEnd('/')
+            return when (protocol) {
+                LlmProtocol.OPENAI_CHAT ->
+                    if (clean.endsWith("/chat/completions")) clean else "$clean/chat/completions"
+                LlmProtocol.ANTHROPIC_MESSAGES ->
+                    if (clean.endsWith("/messages")) clean else "$clean/messages"
+                LlmProtocol.GOOGLE_GEMINI ->
+                    if (clean.contains(":generateContent")) clean else "$clean/models/$model:generateContent"
+            }
+        }
+
+        internal fun resolveModelsUrl(baseUrl: String, protocol: LlmProtocol): String {
+            val clean = baseUrl.trim().trimEnd('/')
+            return when (protocol) {
+                LlmProtocol.OPENAI_CHAT ->
+                    if (clean.endsWith("/chat/completions")) {
+                        clean.removeSuffix("/chat/completions") + "/models"
+                    } else {
+                        "$clean/models"
+                    }
+                LlmProtocol.ANTHROPIC_MESSAGES ->
+                    if (clean.endsWith("/messages")) {
+                        clean.removeSuffix("/messages") + "/models"
+                    } else {
+                        "$clean/models"
+                    }
+                LlmProtocol.GOOGLE_GEMINI -> "$clean/models"
+            }
+        }
+
+        fun parseModelsResponse(raw: String, protocol: LlmProtocol): List<String> = try {
+            val root = lenientJson.parseToJsonElement(raw).jsonObject
+            when (protocol) {
+                LlmProtocol.OPENAI_CHAT, LlmProtocol.ANTHROPIC_MESSAGES -> {
+                    val data = root["data"]?.jsonArray ?: return emptyList()
+                    data.mapNotNull { elem ->
+                        elem.jsonObject["id"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                    }.distinct()
+                }
+                LlmProtocol.GOOGLE_GEMINI -> {
+                    val models = root["models"]?.jsonArray ?: return emptyList()
+                    models.mapNotNull { elem ->
+                        val obj = elem.jsonObject
+                        val methods = obj["supportedGenerationMethods"]?.jsonArray
+                            ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                        if (methods != null && "generateContent" !in methods) return@mapNotNull null
+                        obj["name"]?.jsonPrimitive?.contentOrNull
+                            ?.removePrefix("models/")
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                    }.distinct()
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
 
         fun parseTodoDraftFromResponse(raw: String): ParsedTodoDraft? {
             val cleaned = raw.trim()

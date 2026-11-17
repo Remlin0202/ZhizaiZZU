@@ -3,8 +3,8 @@
     <string name="app_name">智在郑大</string>
 
     <!-- ── 智在郑大：核心新功能文案 ────────────────────────────────────── -->
-    <string name="widget_unified_timeline">今日全景时间轴</string>
-    <string name="widget_unified_timeline_desc">课表与待办双流合一时间轴：抬手即览今日课程、自适应闹钟与紧迫待办</string>
+    <string name="widget_unified_timeline">课表待办融合</string>
+    <string name="widget_unified_timeline_desc">左侧今日课表、右侧今日待办；今日课上完或待办做完后自动切换展示明日安排</string>
     <string name="nav_home">今日</string>
     <string name="nav_chat">智友</string>
     <string name="nav_todo">待办</string>
@@ -73,4 +73,15 @@
     <string name="widget_preview_days_left_ac">可用约 21 天</string>
     <string name="widget_preview_balance_today">今日 3.20</string>
     <string name="widget_preview_balance_week_count">5 笔</string>
+    <!-- 4×2「课表待办融合」预览文案 -->
+    <string name="widget_preview_fused_schedule_header">今日课表 · 9.29</string>
+    <string name="widget_preview_fused_todo_header">今日待办 · 9.29</string>
+    <string name="widget_preview_todo_footer">剩 2 项</string>
+    <string name="widget_preview_no_todo">暂无待办</string>
+    <string name="widget_preview_todo1_title">提交操作系统实验报告</string>
+    <string name="widget_preview_todo1_cat">课程作业</string>
+    <string name="widget_preview_todo1_due">今天 22:00</string>
+    <string name="widget_preview_todo2_title">填写大创中期检查表</string>
+    <string name="widget_preview_todo2_cat">竞赛活动</string>
+    <string name="widget_preview_todo2_due">18:00 截止</string>
 </resources>

@@ -1,6 +1,8 @@
 package com.zzu.zhizai
 
 import com.zzu.zhizai.core.agent.LlmClient
+import com.zzu.zhizai.core.agent.LlmProtocol
+import com.zzu.zhizai.core.agent.LlmProviderCatalog
 import com.zzu.zhizai.core.crypto.Crypto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -59,5 +61,48 @@ class LlmTodoParseAndCryptoTest {
             .encodeToString("""{"sub":"20240101","exp":1800000000}""".toByteArray(Charsets.UTF_8))
         val fakeJwt = "eyJhbGciOiJSUzI1NiJ9.$payloadB64.sig"
         assertEquals(1800000000L * 1000L, Crypto.jwtExpiresAtMillis(fakeJwt))
+    }
+
+    @Test
+    fun `provider catalog defaults to deepseek and avoids legacy 4o mini`() {
+        val defaultProvider = LlmProviderCatalog.defaultProvider()
+        assertEquals("deepseek", defaultProvider.id)
+        assertEquals("deepseek-chat", defaultProvider.defaultModel)
+        assertTrue(defaultProvider.recommendedModels.contains("deepseek-reasoner"))
+
+        val openai = LlmProviderCatalog.findById("openai")
+        assertNotNull(openai)
+        assertTrue(openai!!.recommendedModels.contains("gpt-5-mini"))
+        assertTrue(openai.recommendedModels.none { it.contains("4o-mini") })
+
+        assertEquals(LlmProtocol.ANTHROPIC_MESSAGES, LlmProtocol.fromId("anthropic-messages"))
+        assertEquals(LlmProtocol.GOOGLE_GEMINI, LlmProtocol.fromId("google-gemini"))
+        assertEquals(LlmProtocol.OPENAI_CHAT, LlmProtocol.fromId("unknown"))
+    }
+
+    @Test
+    fun `parses models list across openai anthropic and gemini protocols`() {
+        val openAiJson = """{"object":"list","data":[{"id":"deepseek-chat"},{"id":"deepseek-reasoner"},{"id":"deepseek-chat"}]}"""
+        assertEquals(
+            listOf("deepseek-chat", "deepseek-reasoner"),
+            LlmClient.parseModelsResponse(openAiJson, LlmProtocol.OPENAI_CHAT),
+        )
+
+        val anthropicJson = """{"data":[{"id":"claude-sonnet-4-5"},{"id":"claude-haiku-4-5"}]}"""
+        assertEquals(
+            listOf("claude-sonnet-4-5", "claude-haiku-4-5"),
+            LlmClient.parseModelsResponse(anthropicJson, LlmProtocol.ANTHROPIC_MESSAGES),
+        )
+
+        val geminiJson = """
+            {"models":[
+              {"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]},
+              {"name":"models/embedding-001","supportedGenerationMethods":["embedContent"]}
+            ]}
+        """.trimIndent()
+        assertEquals(
+            listOf("gemini-2.5-flash"),
+            LlmClient.parseModelsResponse(geminiJson, LlmProtocol.GOOGLE_GEMINI),
+        )
     }
 }

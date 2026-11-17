@@ -1,143 +1,208 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!--
+  4×2「课表待办融合」桌面小组件：
+  左列：今日待上课程（今日全部结束后自动切换为明日课表）
+  右列：今日未完成待办（今日待办完成后自动切换为明日待办）
+  严格遵循 RemoteViews 白名单：仅使用 LinearLayout / RelativeLayout / TextView。
+-->
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/widget_bg"
-    android:orientation="vertical"
-    android:padding="12dp">
+    android:layout_height="match_parent">
 
-    <!-- 顶部状态栏：校徽标识与今日日期 -->
     <LinearLayout
+        android:id="@+id/card"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical">
+        android:layout_height="match_parent"
+        android:background="@drawable/widget_bg"
+        android:orientation="vertical"
+        android:padding="@dimen/widget_pad">
 
-        <TextView
-            android:id="@+id/widget_title"
-            android:layout_width="0dp"
+        <!-- 顶栏：左侧产品标识 + 右侧当前教学周 -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="智在郑大 · 今日全景"
-            android:textColor="#005691"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            android:baselineAligned="false"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/widget_electricity_badge"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="⚡ 电费正常"
-            android:textColor="#2E7D32"
-            android:textSize="11sp" />
-    </LinearLayout>
+            <TextView
+                android:id="@+id/widget_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/widget_unified_timeline"
+                android:textColor="@color/widget_text_dim"
+                android:textSize="@dimen/widget_week" />
 
-    <TextView
-        android:id="@+id/widget_divider_top"
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginVertical="6dp"
-        android:alpha="0.2"
-        android:background="@color/widget_divider" />
-
-    <!-- 课表流区域 -->
-    <LinearLayout
-        android:id="@+id/widget_class_section"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical">
-
-        <TextView
-            android:id="@+id/widget_class_time"
-            android:layout_width="48dp"
-            android:layout_height="wrap_content"
-            android:text="08:00\n第1-2节"
-            android:textColor="#005691"
-            android:textSize="11sp"
-            android:textStyle="bold"
-            android:gravity="center" />
+            <TextView
+                android:id="@+id/week"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/widget_preview_week"
+                android:textColor="@color/widget_text_dim"
+                android:textSize="@dimen/widget_week" />
+        </LinearLayout>
 
         <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="@dimen/widget_gap_xs"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
-            android:orientation="vertical">
+            android:baselineAligned="false"
+            android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/widget_class_name"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="软件工程导论"
-                android:textColor="#1A1C1E"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:maxLines="1"
-                android:ellipsize="end" />
+            <!-- ══════ 左列：今/明课表 ══════ -->
+            <LinearLayout
+                android:id="@+id/widget_class_section"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:orientation="vertical">
 
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:baselineAligned="false"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/schedule_header"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="@string/widget_preview_fused_schedule_header"
+                        android:textColor="@color/widget_text"
+                        android:textSize="@dimen/widget_col_header"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/schedule_footer"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="@string/widget_preview_footer_today"
+                        android:textColor="@color/widget_text_hint"
+                        android:textSize="@dimen/widget_footer" />
+                </LinearLayout>
+
+                <RelativeLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_marginTop="@dimen/widget_gap"
+                    android:layout_weight="1">
+
+                    <LinearLayout
+                        android:id="@+id/schedule_rows"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentTop="true"
+                        android:orientation="vertical" />
+
+                    <TextView
+                        android:id="@+id/schedule_empty"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_centerInParent="true"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:lineSpacingExtra="3dp"
+                        android:text="@string/widget_preview_no_course"
+                        android:textColor="@color/widget_text_hint"
+                        android:textSize="@dimen/widget_col_header"
+                        android:visibility="gone" />
+                </RelativeLayout>
+            </LinearLayout>
+
+            <!-- 中缝竖分隔线 -->
             <TextView
-                android:id="@+id/widget_class_location"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="📍 主校区 北一 203"
-                android:textColor="#42474E"
-                android:textSize="11sp" />
+                android:id="@+id/col_divider"
+                android:layout_width="1dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="@dimen/widget_gap"
+                android:layout_marginEnd="@dimen/widget_gap"
+                android:alpha="0.2"
+                android:background="@color/widget_divider" />
+
+            <!-- ══════ 右列：今/明待办 ══════ -->
+            <LinearLayout
+                android:id="@+id/widget_todo_section"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:baselineAligned="false"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/todo_header"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="@string/widget_preview_fused_todo_header"
+                        android:textColor="@color/widget_text"
+                        android:textSize="@dimen/widget_col_header"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/todo_footer"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="@string/widget_preview_todo_footer"
+                        android:textColor="@color/widget_text_hint"
+                        android:textSize="@dimen/widget_footer" />
+                </LinearLayout>
+
+                <RelativeLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_marginTop="@dimen/widget_gap"
+                    android:layout_weight="1">
+
+                    <LinearLayout
+                        android:id="@+id/todo_rows"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentTop="true"
+                        android:orientation="vertical" />
+
+                    <TextView
+                        android:id="@+id/todo_empty"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_centerInParent="true"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:lineSpacingExtra="3dp"
+                        android:text="@string/widget_preview_no_todo"
+                        android:textColor="@color/widget_text_hint"
+                        android:textSize="@dimen/widget_col_header"
+                        android:visibility="gone" />
+                </RelativeLayout>
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
-
-    <TextView
-        android:id="@+id/widget_divider_mid"
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginVertical="6dp"
-        android:alpha="0.2"
-        android:background="@color/widget_divider" />
-
-    <!-- 待办流区域 -->
-    <LinearLayout
-        android:id="@+id/widget_todo_section"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical">
-
-        <TextView
-            android:id="@+id/widget_todo_label"
-            android:layout_width="48dp"
-            android:layout_height="wrap_content"
-            android:text="待办"
-            android:textColor="#ED6C02"
-            android:textSize="11sp"
-            android:textStyle="bold"
-            android:gravity="center" />
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="8dp"
-            android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/widget_todo_title"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="提交AI智能体创新应用大赛申报表"
-                android:textColor="#1A1C1E"
-                android:textSize="12sp"
-                android:maxLines="1"
-                android:ellipsize="end" />
-
-            <TextView
-                android:id="@+id/widget_todo_deadline"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="⏰ 截止：11月4日 17:00"
-                android:textColor="#ED6C02"
-                android:textSize="11sp" />
-        </LinearLayout>
-    </LinearLayout>
-
-</LinearLayout>
+</RelativeLayout>

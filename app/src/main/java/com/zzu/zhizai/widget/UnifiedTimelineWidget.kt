@@ -2,18 +2,21 @@ package com.zzu.zhizai.widget
 
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.util.TypedValue
+import android.view.View
 import android.widget.RemoteViews
 import com.zzu.zhizai.R
 import com.zzu.zhizai.core.AppGraph
-import com.zzu.zhizai.domain.EnergyStats
+import com.zzu.zhizai.data.model.Course
+import com.zzu.zhizai.data.model.TodoItem
 import java.time.LocalDate
 import java.time.LocalTime
-import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
- * 桌面双流合一「今日全景时间轴」小组件：
- * 实时读取真实教学周课表、最近一堂待上课程、宿舍电表剩余度数（度 / kWh）及高优待办，
- * 区分未同步与无课状态，并支持分区域点击直达课表、待办与电费页。
+ * 桌面 4×2「课表待办融合」小组件：
+ * 左列展示今日剩余课表（今日课上完或无课时自动切换为明日课表），
+ * 右列展示今日待办（今日待办完成后自动切换为明日待办），支持分列直达课表与待办页面。
  */
 class UnifiedTimelineWidget : BaseCampusWidgetProvider() {
 
@@ -24,6 +27,7 @@ class UnifiedTimelineWidget : BaseCampusWidgetProvider() {
         appWidgetIds: IntArray,
     ) {
         val today = LocalDate.now()
+        val tomorrow = today.plusDays(1)
         val nowTime = LocalTime.now()
         val palette = WidgetStyle.palette(context)
 
@@ -33,119 +37,197 @@ class UnifiedTimelineWidget : BaseCampusWidgetProvider() {
         val syncState = WidgetSchedule.resolveScheduleState(scheduleSynced, meta, today)
         val currentWeek = appGraph.courseRepo.currentTeachingWeek(today)
 
-        val courses = if (syncState == WidgetSchedule.SyncVisualState.ACTIVE) {
+        val todayCourses = if (syncState == WidgetSchedule.SyncVisualState.ACTIVE) {
             appGraph.courseRepo.getCoursesForDate(today)
         } else {
             emptyList()
         }
-        val sectionTime = loadSectionTimes(appGraph)
-        val upcoming = WidgetSchedule.filterRemainingToday(courses, nowTime, sectionTime).firstOrNull()
+        val tomorrowCourses = if (syncState == WidgetSchedule.SyncVisualState.ACTIVE) {
+            appGraph.courseRepo.getCoursesForDate(tomorrow)
+        } else {
+            emptyList()
+        }
 
-        val todos = appGraph.todoDao.getActiveTodos()
-        val electricity = appGraph.electricityRepo.getDormElectricity()
+        val sectionTime = loadSectionTimes(appGraph)
+        val schedulePlan = WidgetSchedule.fusedScheduleColumnPlan(
+            visualState = syncState,
+            today = today,
+            todayCourses = todayCourses,
+            tomorrowCourses = tomorrowCourses,
+            nowTime = nowTime,
+            sectionTimeProvider = sectionTime,
+        )
+
+        val allTodos = appGraph.todoDao.getAllTodos()
+        val todoPlan = WidgetSchedule.todoPlanForWidget(allTodos, today = today)
+
+        val weekBadge = when (syncState) {
+            WidgetSchedule.SyncVisualState.ACTIVE -> "第 $currentWeek 周"
+            WidgetSchedule.SyncVisualState.VACATION -> "假期中"
+            WidgetSchedule.SyncVisualState.UNSYNCED -> "未同步"
+        }
 
         for (appWidgetId in appWidgetIds) {
-            val views = RemoteViews(context.packageName, R.layout.widget_unified_timeline)
+            val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
+            val heightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 165)
+            val maxRows = WidgetSchedule.maxCourseRowsForHeightDp(heightDp)
 
-            WidgetStyle.tintBackground(views, R.id.widget_root, palette.bg)
-            views.setInt(R.id.widget_divider_top, "setBackgroundColor", palette.divider)
-            views.setInt(R.id.widget_divider_mid, "setBackgroundColor", palette.divider)
+            val views = RemoteViews(context.packageName, R.layout.widget_unified_timeline)
+            WidgetStyle.tintBackground(views, R.id.card, palette.bg)
+            views.setInt(R.id.col_divider, "setBackgroundColor", palette.divider)
+
             views.setTextColor(R.id.widget_title, palette.accent)
-            views.setTextColor(R.id.widget_class_time, palette.accent)
-            views.setTextColor(R.id.widget_class_name, palette.text)
-            views.setTextColor(R.id.widget_class_location, palette.textDim)
-            views.setTextColor(R.id.widget_todo_title, palette.text)
+            views.setTextColor(R.id.week, palette.textDim)
+            views.setTextColor(R.id.schedule_header, palette.text)
+            views.setTextColor(R.id.schedule_footer, palette.textHint)
+            views.setTextColor(R.id.schedule_empty, palette.textHint)
+            views.setTextColor(R.id.todo_header, palette.text)
+            views.setTextColor(R.id.todo_footer, palette.textHint)
+            views.setTextColor(R.id.todo_empty, palette.textHint)
+
+            views.setTextViewText(R.id.widget_title, "课表 · 待办")
+            views.setTextViewText(R.id.week, weekBadge)
+            views.setTextViewText(R.id.schedule_header, schedulePlan.headerText)
+            views.setTextViewText(R.id.schedule_footer, schedulePlan.footerText)
+            views.setTextViewText(R.id.todo_header, todoPlan.headerText)
+            views.setTextViewText(R.id.todo_footer, todoPlan.footerText)
 
             views.setOnClickPendingIntent(
                 R.id.widget_root,
                 WidgetUpdater.openAppPendingIntent(context, WidgetUpdater.DEST_TODAY, 1000 + appWidgetId),
             )
+            val scheduleDest = if (syncState == WidgetSchedule.SyncVisualState.UNSYNCED) {
+                WidgetUpdater.DEST_TODAY
+            } else {
+                WidgetUpdater.DEST_SCHEDULE
+            }
             views.setOnClickPendingIntent(
                 R.id.widget_class_section,
-                WidgetUpdater.openAppPendingIntent(context, WidgetUpdater.DEST_SCHEDULE, 1100 + appWidgetId),
+                WidgetUpdater.openAppPendingIntent(context, scheduleDest, 1100 + appWidgetId),
             )
             views.setOnClickPendingIntent(
                 R.id.widget_todo_section,
                 WidgetUpdater.openAppPendingIntent(context, WidgetUpdater.DEST_TODO, 1200 + appWidgetId),
             )
-            views.setOnClickPendingIntent(
-                R.id.widget_electricity_badge,
-                WidgetUpdater.openAppPendingIntent(context, WidgetUpdater.DEST_ENERGY, 1300 + appWidgetId),
+
+            views.removeAllViews(R.id.schedule_rows)
+            views.removeAllViews(R.id.todo_rows)
+
+            val availPx = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                (heightDp - 78).coerceAtLeast(80).toFloat(),
+                context.resources.displayMetrics,
+            )
+            val rowMinHeightPx = (availPx / maxRows.toFloat()).roundToInt().coerceAtLeast(1)
+
+            bindScheduleColumn(
+                context = context,
+                parentViews = views,
+                plan = schedulePlan,
+                maxRows = maxRows,
+                palette = palette,
+                sectionTime = sectionTime,
+                rowMinHeightPx = rowMinHeightPx,
+            )
+            bindTodoColumn(
+                context = context,
+                parentViews = views,
+                plan = todoPlan,
+                maxRows = maxRows,
+                palette = palette,
+                rowMinHeightPx = rowMinHeightPx,
             )
 
-            val titleSuffix = when (syncState) {
-                WidgetSchedule.SyncVisualState.ACTIVE -> "第 $currentWeek 周"
-                WidgetSchedule.SyncVisualState.VACATION -> "假期中"
-                WidgetSchedule.SyncVisualState.UNSYNCED -> "待同步"
-            }
-            views.setTextViewText(R.id.widget_title, "智在郑大 · $titleSuffix")
-
-            val (badgeText, badgeColor) = when {
-                !electricity.hasBoundRooms -> "⚡ 未绑定宿舍" to palette.textDim
-                electricity.isSampleData -> "⚡ 电量待同步" to palette.textDim
-                electricity.isSingleMeter -> {
-                    val kwh = String.format(Locale.US, "%.1f", electricity.lightingMeter.remainingKwh)
-                    val warn = electricity.isLowBalance(EnergyStats.LOW_KWH)
-                    (if (warn) "⚡ 余电 ${kwh}度 ⚠️" else "⚡ 余电 ${kwh}度") to
-                        if (warn) palette.error else palette.accent
-                }
-                else -> {
-                    val light = String.format(Locale.US, "%.1f", electricity.lightingMeter.remainingKwh)
-                    val ac = String.format(Locale.US, "%.1f", electricity.airConditioningMeter.remainingKwh)
-                    val warn = electricity.isLowBalance(EnergyStats.LOW_KWH)
-                    (if (warn) "⚡ 照明${light} | 空调${ac} ⚠️" else "⚡ 照明${light} | 空调${ac}") to
-                        if (warn) palette.error else palette.accent
-                }
-            }
-            views.setTextViewText(R.id.widget_electricity_badge, badgeText)
-            views.setTextColor(R.id.widget_electricity_badge, badgeColor)
-
-            when {
-                syncState == WidgetSchedule.SyncVisualState.UNSYNCED -> {
-                    views.setTextViewText(R.id.widget_class_time, "未同步")
-                    views.setTextViewText(R.id.widget_class_name, "尚未同步课表，点此登录")
-                    views.setTextViewText(R.id.widget_class_location, "登录后自动显示今日课程与教室")
-                }
-                syncState == WidgetSchedule.SyncVisualState.VACATION -> {
-                    views.setTextViewText(R.id.widget_class_time, "假期")
-                    views.setTextViewText(R.id.widget_class_name, "假期中，期待新学期")
-                    views.setTextViewText(R.id.widget_class_location, "点此查看全部学期课表")
-                }
-                upcoming != null -> {
-                    val range = WidgetSchedule.formatRange(upcoming, sectionTime)
-                    views.setTextViewText(
-                        R.id.widget_class_time,
-                        "${range.substringBefore("-")}\n${upcoming.startSection}-${upcoming.endSection}节",
-                    )
-                    views.setTextViewText(R.id.widget_class_name, upcoming.name)
-                    views.setTextViewText(
-                        R.id.widget_class_location,
-                        "📍 ${WidgetSchedule.formatPlace(upcoming.location)}",
-                    )
-                }
-                courses.isNotEmpty() -> {
-                    views.setTextViewText(R.id.widget_class_time, "✓")
-                    views.setTextViewText(R.id.widget_class_name, "今日课程已全部结束")
-                    views.setTextViewText(R.id.widget_class_location, "共完成 ${courses.size} 门课程安排")
-                }
-                else -> {
-                    views.setTextViewText(R.id.widget_class_time, "全天")
-                    views.setTextViewText(R.id.widget_class_name, "今日无课，自由规划")
-                    views.setTextViewText(R.id.widget_class_location, "☕ 第 $currentWeek 周")
-                }
-            }
-
-            val topTodo = todos.firstOrNull()
-            if (topTodo != null) {
-                views.setTextViewText(R.id.widget_todo_title, topTodo.title)
-                val dl = if (topTodo.deadlineText.isNotBlank()) "⏰ ${topTodo.deadlineText}" else "[${topTodo.category}]"
-                views.setTextViewText(R.id.widget_todo_deadline, dl)
-            } else {
-                views.setTextViewText(R.id.widget_todo_title, "暂无待办事项")
-                views.setTextViewText(R.id.widget_todo_deadline, "🎉 轻松一下")
-            }
-
             appWidgetManager.updateAppWidget(appWidgetId, views)
+        }
+    }
+
+    private fun bindScheduleColumn(
+        context: Context,
+        parentViews: RemoteViews,
+        plan: WidgetSchedule.FusedScheduleColumnPlan,
+        maxRows: Int,
+        palette: WidgetPalette,
+        sectionTime: (Int) -> Pair<LocalTime, LocalTime>,
+        rowMinHeightPx: Int,
+    ) {
+        val visibleCourses: List<Course> = plan.courses.take(maxRows)
+        if (visibleCourses.isEmpty()) {
+            parentViews.setViewVisibility(R.id.schedule_empty, View.VISIBLE)
+            parentViews.setViewVisibility(R.id.schedule_rows, View.GONE)
+            parentViews.setTextViewText(R.id.schedule_empty, plan.emptyMessage ?: "无课程")
+            return
+        }
+        parentViews.setViewVisibility(R.id.schedule_empty, View.GONE)
+        parentViews.setViewVisibility(R.id.schedule_rows, View.VISIBLE)
+
+        visibleCourses.forEachIndexed { index, course ->
+            if (index > 0) {
+                val divider = RemoteViews(context.packageName, R.layout.widget_row_divider)
+                divider.setInt(R.id.row_divider, "setBackgroundColor", palette.divider)
+                parentViews.addView(R.id.schedule_rows, divider)
+            }
+            val row = RemoteViews(context.packageName, R.layout.widget_course_row)
+            val range = WidgetSchedule.formatRange(course, sectionTime)
+            val barColor = if (plan.showingTomorrow) {
+                palette.textDim
+            } else {
+                WidgetStyle.courseColor(course.name, palette)
+            }
+            WidgetStyle.tintBackground(row, R.id.row_bar, barColor)
+            row.setTextColor(R.id.row_name, palette.text)
+            row.setTextColor(R.id.row_place, palette.textHint)
+            row.setTextColor(R.id.row_time, palette.textDim)
+            row.setTextViewText(R.id.row_name, course.name)
+            row.setTextViewText(R.id.row_place, WidgetSchedule.formatPlace(course.location))
+            row.setTextViewText(R.id.row_time, range)
+            row.setInt(R.id.row_root, "setMinimumHeight", rowMinHeightPx)
+            parentViews.addView(R.id.schedule_rows, row)
+        }
+    }
+
+    private fun bindTodoColumn(
+        context: Context,
+        parentViews: RemoteViews,
+        plan: WidgetSchedule.TodoWidgetPlan,
+        maxRows: Int,
+        palette: WidgetPalette,
+        rowMinHeightPx: Int,
+    ) {
+        val visibleTodos: List<TodoItem> = plan.items.take(maxRows)
+        if (visibleTodos.isEmpty()) {
+            parentViews.setViewVisibility(R.id.todo_empty, View.VISIBLE)
+            parentViews.setViewVisibility(R.id.todo_rows, View.GONE)
+            parentViews.setTextViewText(R.id.todo_empty, plan.emptyMessage ?: "暂无待办")
+            return
+        }
+        parentViews.setViewVisibility(R.id.todo_empty, View.GONE)
+        parentViews.setViewVisibility(R.id.todo_rows, View.VISIBLE)
+
+        visibleTodos.forEachIndexed { index, todo ->
+            if (index > 0) {
+                val divider = RemoteViews(context.packageName, R.layout.widget_row_divider)
+                divider.setInt(R.id.row_divider, "setBackgroundColor", palette.divider)
+                parentViews.addView(R.id.todo_rows, divider)
+            }
+            val row = RemoteViews(context.packageName, R.layout.widget_todo_row)
+            val barColor = if (plan.showingTomorrow) {
+                palette.textDim
+            } else {
+                palette.accent
+            }
+            WidgetStyle.tintBackground(row, R.id.todo_row_bar, barColor)
+            row.setTextColor(R.id.todo_row_title, palette.text)
+            row.setTextColor(R.id.todo_row_category, palette.textHint)
+            row.setTextColor(R.id.todo_row_deadline, palette.textDim)
+            row.setTextViewText(R.id.todo_row_title, todo.title)
+            row.setTextViewText(R.id.todo_row_category, todo.category.ifBlank { "待办" })
+            row.setTextViewText(
+                R.id.todo_row_deadline,
+                todo.deadlineText.ifBlank { "近期" },
+            )
+            row.setInt(R.id.todo_row_root, "setMinimumHeight", rowMinHeightPx)
+            parentViews.addView(R.id.todo_rows, row)
         }
     }
 

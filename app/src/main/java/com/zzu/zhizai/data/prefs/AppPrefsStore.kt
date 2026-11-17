@@ -2,6 +2,8 @@ package com.zzu.zhizai.data.prefs
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.zzu.zhizai.core.agent.LlmProtocol
+import com.zzu.zhizai.core.agent.LlmProviderCatalog
 import com.zzu.zhizai.data.model.UserProfile
 import com.zzu.zhizai.ui.components.DockLayoutMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -98,6 +100,34 @@ class AppPrefsStore(context: Context) {
     var llmModel: String
         get() = prefs.getString(KEY_LLM_MODEL, DEFAULT_LLM_MODEL) ?: DEFAULT_LLM_MODEL
         set(value) = prefs.edit().putString(KEY_LLM_MODEL, value.trim().ifEmpty { DEFAULT_LLM_MODEL }).apply()
+
+    var llmProviderId: String
+        get() = prefs.getString(KEY_LLM_PROVIDER_ID, LlmProviderCatalog.defaultProvider().id)
+            ?: LlmProviderCatalog.defaultProvider().id
+        set(value) = prefs.edit().putString(KEY_LLM_PROVIDER_ID, value.trim().ifEmpty { LlmProviderCatalog.defaultProvider().id }).apply()
+
+    var llmProtocol: String
+        get() = prefs.getString(KEY_LLM_PROTOCOL, LlmProtocol.OPENAI_CHAT.id) ?: LlmProtocol.OPENAI_CHAT.id
+        set(value) = prefs.edit().putString(KEY_LLM_PROTOCOL, LlmProtocol.fromId(value).id).apply()
+
+    var llmCustomMode: Boolean
+        get() = prefs.getBoolean(KEY_LLM_CUSTOM_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_LLM_CUSTOM_MODE, value).apply()
+
+    var llmCustomName: String
+        get() = prefs.getString(KEY_LLM_CUSTOM_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_LLM_CUSTOM_NAME, value.trim()).apply()
+
+    var llmModelCatalog: List<String>
+        get() = prefs.getString(KEY_LLM_MODEL_CATALOG, "")
+            .orEmpty()
+            .split("\n")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        set(value) = prefs.edit()
+            .putString(KEY_LLM_MODEL_CATALOG, value.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n"))
+            .apply()
 
     var lightRoomId: String?
         get() = prefs.getString(KEY_LIGHT_ROOM_ID, null)?.takeIf { it.isNotBlank() }
@@ -225,6 +255,11 @@ class AppPrefsStore(context: Context) {
 
         private const val KEY_LLM_BASE_URL = "llm_base_url"
         private const val KEY_LLM_MODEL = "llm_model"
+        private const val KEY_LLM_PROVIDER_ID = "llm_provider_id"
+        private const val KEY_LLM_PROTOCOL = "llm_protocol"
+        private const val KEY_LLM_CUSTOM_MODE = "llm_custom_mode"
+        private const val KEY_LLM_CUSTOM_NAME = "llm_custom_name"
+        private const val KEY_LLM_MODEL_CATALOG = "llm_model_catalog"
         private const val KEY_LIGHT_ROOM_ID = "light_room_id"
         private const val KEY_LIGHT_ROOM_LABEL = "light_room_label"
         private const val KEY_AC_ROOM_ID = "ac_room_id"

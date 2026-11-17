@@ -2,6 +2,7 @@ package com.zzu.zhizai
 
 import com.zzu.zhizai.data.db.CardTransactionEntity
 import com.zzu.zhizai.data.model.Course
+import com.zzu.zhizai.data.model.TodoItem
 import com.zzu.zhizai.data.prefs.AppPrefsStore
 import com.zzu.zhizai.widget.WidgetSchedule
 import org.junit.Assert.assertEquals
@@ -131,5 +132,85 @@ class WidgetScheduleTest {
         assertEquals(20.5, summary.weekSpendYuan, 0.001)
         assertEquals(2, summary.weekCount)
         assertTrue(WidgetSchedule.maxCourseRowsForHeightDp(165) == 2)
+    }
+
+    @Test
+    fun `fusedScheduleColumnPlan shows today first and flips to tomorrow once today classes finish`() {
+        val today = LocalDate.of(2026, 11, 17)
+        val c1 = Course(name = "数据结构", location = "中2414", dayOfWeek = 2, startSection = 1, endSection = 2)
+        val cTomorrow = Course(name = "编译原理", location = "南3 101", dayOfWeek = 3, startSection = 3, endSection = 4)
+
+        val duringToday = WidgetSchedule.fusedScheduleColumnPlan(
+            visualState = WidgetSchedule.SyncVisualState.ACTIVE,
+            today = today,
+            todayCourses = listOf(c1),
+            tomorrowCourses = listOf(cTomorrow),
+            nowTime = LocalTime.of(8, 30),
+            sectionTimeProvider = ::sectionTimes,
+        )
+        assertEquals(false, duringToday.showingTomorrow)
+        assertTrue(duringToday.headerText.startsWith("今日课表"))
+        assertEquals("数据结构", duringToday.courses.single().name)
+
+        val afterTodayDone = WidgetSchedule.fusedScheduleColumnPlan(
+            visualState = WidgetSchedule.SyncVisualState.ACTIVE,
+            today = today,
+            todayCourses = listOf(c1),
+            tomorrowCourses = listOf(cTomorrow),
+            nowTime = LocalTime.of(19, 30),
+            sectionTimeProvider = ::sectionTimes,
+        )
+        assertEquals(true, afterTodayDone.showingTomorrow)
+        assertTrue(afterTodayDone.headerText.startsWith("明日课表"))
+        assertTrue(afterTodayDone.footerText.contains("今日已完"))
+        assertEquals("编译原理", afterTodayDone.courses.single().name)
+    }
+
+    @Test
+    fun `todoPlanForWidget shows today todos first and flips to tomorrow when today items complete`() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val today = LocalDate.of(2026, 11, 17)
+        val todayMs = today.atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
+
+        val activeToday = TodoItem(
+            id = 1,
+            title = "提交操作系统实验",
+            deadlineText = "今天 23:00",
+            isCompleted = false,
+            category = "课程作业",
+            createdAt = todayMs,
+        )
+        val tomorrowTodo = TodoItem(
+            id = 2,
+            title = "准备英语演讲 PPT",
+            deadlineText = "明天 14:00",
+            isCompleted = false,
+            category = "日常",
+            createdAt = todayMs,
+        )
+
+        val initialPlan = WidgetSchedule.todoPlanForWidget(listOf(activeToday, tomorrowTodo), today = today, zone = zone)
+        assertEquals(false, initialPlan.showingTomorrow)
+        assertTrue(initialPlan.headerText.startsWith("今日待办"))
+        assertEquals(listOf("提交操作系统实验"), initialPlan.items.map { it.title })
+
+        val finishedTodayPlan = WidgetSchedule.todoPlanForWidget(
+            listOf(activeToday.copy(isCompleted = true), tomorrowTodo),
+            today = today,
+            zone = zone,
+        )
+        assertEquals(true, finishedTodayPlan.showingTomorrow)
+        assertTrue(finishedTodayPlan.headerText.startsWith("明日待办"))
+        assertTrue(finishedTodayPlan.footerText.contains("今日已清"))
+        assertEquals(listOf("准备英语演讲 PPT"), finishedTodayPlan.items.map { it.title })
+
+        val allClearPlan = WidgetSchedule.todoPlanForWidget(
+            listOf(activeToday.copy(isCompleted = true), tomorrowTodo.copy(isCompleted = true)),
+            today = today,
+            zone = zone,
+        )
+        assertEquals(true, allClearPlan.showingTomorrow)
+        assertTrue(allClearPlan.items.isEmpty())
+        assertTrue(allClearPlan.emptyMessage?.contains("今日待办已清零") == true)
     }
 }

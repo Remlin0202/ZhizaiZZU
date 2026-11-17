@@ -13,6 +13,9 @@ interface TodoDao {
     @Query("SELECT * FROM todos ORDER BY isCompleted ASC, createdAt DESC")
     fun getAllTodosFlow(): Flow<List<TodoItem>>
 
+    @Query("SELECT * FROM todos ORDER BY isCompleted ASC, createdAt DESC")
+    suspend fun getAllTodos(): List<TodoItem>
+
     @Query("SELECT * FROM todos WHERE isCompleted = 0 ORDER BY createdAt DESC")
     suspend fun getActiveTodos(): List<TodoItem>
 

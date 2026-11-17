@@ -340,8 +340,23 @@ internal class BallRiveController {
                         .distinct()
                         .filterNot { it.equals(targetName, ignoreCase = true) }
 
+                    // 如果目标循环动画已经作为唯一活跃且正在播放的动画运行，保持当前循环进度不打断
+                    val existingTarget = riveView.controller.animations
+                        .firstOrNull { it.name.equals(targetName, ignoreCase = true) }
+                    val isAlreadyPlayingTarget = riveView.controller.playingAnimations
+                        .any { it.name.equals(targetName, ignoreCase = true) }
+                    if (loop == Loop.LOOP &&
+                        direction == Direction.AUTO &&
+                        previousNames.isEmpty() &&
+                        existingTarget != null &&
+                        isAlreadyPlayingTarget
+                    ) {
+                        existingTarget.mix = 1f
+                        return true
+                    }
+
                     // 如果目标动画已经在队列里（如快速连点），仅重置同名实例，确保新实例排到队列尾端做混音覆盖
-                    if (riveView.controller.animations.any { it.name.equals(targetName, ignoreCase = true) }) {
+                    if (existingTarget != null) {
                         riveView.stop(targetName)
                     }
 
@@ -362,8 +377,8 @@ internal class BallRiveController {
                     }.getOrNull()
 
                     val scope = animScope
-                    if (newInstance != null && mixDurationMs > 0L && scope != null) {
-                        val initialMix = if (previousNames.isNotEmpty()) 0.02f else 0.14f
+                    if (newInstance != null && previousNames.isNotEmpty() && mixDurationMs > 0L && scope != null) {
+                        val initialMix = 0.02f
                         newInstance.mix = initialMix
                         activeMixJob = scope.launch {
                             val startMs = SystemClock.uptimeMillis()
@@ -542,24 +557,6 @@ internal fun computeOrbPlacement(
         restingScale = 0.68f,
         retreatShiftX = 0.dp,
         restingAlpha = 1f,
-    )
-    isListScrolling && !morphOpen && dockLayout == DockLayoutMode.RIGHT_VERTICAL -> OrbRestingPlacement(
-        dockAtTop = false,
-        endMargin = 10.dp,
-        bottomMargin = 8.dp,
-        topMargin = 0.dp,
-        restingScale = 0.66f,
-        retreatShiftX = 24.dp,
-        restingAlpha = 0.78f,
-    )
-    isListScrolling && !morphOpen -> OrbRestingPlacement(
-        dockAtTop = false,
-        endMargin = 12.dp,
-        bottomMargin = 148.dp,
-        topMargin = 0.dp,
-        restingScale = 0.66f,
-        retreatShiftX = 24.dp,
-        restingAlpha = 0.78f,
     )
     inSubpage -> OrbRestingPlacement(
         dockAtTop = false,
@@ -1218,7 +1215,7 @@ fun AssistantBallOverlay(
                         0f
                     }
 
-                    val floatX = cos(ambientAngle * 0.5f) * 0.9.dp.toPx() * calmWeight * floatDamp
+                    val floatX = sin(ambientAngle + 0.65f) * 0.9.dp.toPx() * calmWeight * floatDamp
                     val floatY = sin(ambientAngle) * 2.2.dp.toPx() * calmWeight * floatDamp
                     val floatRot = sin(ambientAngle + 0.6f) * 2.0f * calmWeight * floatDamp
                     val sway = sampleSwayOffsetRatio(mood, swayPhase.value)

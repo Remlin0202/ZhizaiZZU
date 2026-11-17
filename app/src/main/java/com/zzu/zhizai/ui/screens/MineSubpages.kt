@@ -1,6 +1,7 @@
 package com.zzu.zhizai.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -32,16 +33,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SmartToy
@@ -50,6 +57,8 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,6 +69,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -83,6 +93,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zzu.zhizai.core.AppGraph
 import com.zzu.zhizai.core.agent.AgentMessage
+import com.zzu.zhizai.core.agent.LlmProtocol
+import com.zzu.zhizai.core.agent.LlmProviderCatalog
 import com.zzu.zhizai.core.plugin.CampusPlugin
 import com.zzu.zhizai.ui.components.DockLayoutMode
 import kotlinx.coroutines.launch
@@ -92,7 +104,7 @@ enum class MineSubpage(val title: String, val subtitle: String) {
     PLUGINS("智友插件中心", "端侧 Function Calling 工具开关与即时试用"),
     LLM("大模型 API 引擎", "端侧直连云端兼容端点与连通性校验"),
     PROFILE("作息、画像与宿舍", "起床通勤参数、推荐画像标签与宿舍电表绑定"),
-    APPEARANCE("外观与单手 Dock", "Material You 取色、悬浮停靠与零遮挡避让"),
+    APPEARANCE("外观与单手 Dock", "Material You 取色、Dock 停靠与伴侣定位"),
 }
 
 @Composable
@@ -352,25 +364,78 @@ private fun PluginCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LlmConfigSubpage(appGraph: AppGraph) {
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
 
+    val initialCustomMode = remember { appGraph.prefsStore.llmCustomMode }
+    val savedSpec = remember {
+        LlmProviderCatalog.findById(appGraph.prefsStore.llmProviderId) ?: LlmProviderCatalog.defaultProvider()
+    }
+
+    var customMode by remember { mutableStateOf(initialCustomMode) }
+    var selectedProviderId by remember {
+        mutableStateOf(if (!initialCustomMode) savedSpec.id else LlmProviderCatalog.defaultProvider().id)
+    }
+    val activeSpec = remember(selectedProviderId) {
+        LlmProviderCatalog.findById(selectedProviderId) ?: LlmProviderCatalog.defaultProvider()
+    }
+
+    var customProviderId by remember {
+        mutableStateOf(
+            if (initialCustomMode) appGraph.prefsStore.llmProviderId.ifBlank { "custom-gateway" } else "acme-gateway",
+        )
+    }
+    var customName by remember { mutableStateOf(appGraph.prefsStore.llmCustomName) }
+    var protocol by remember { mutableStateOf(LlmProtocol.fromId(appGraph.prefsStore.llmProtocol)) }
+
     var apiKey by remember { mutableStateOf(appGraph.tokenStore.llmApiKey) }
     var baseUrl by remember { mutableStateOf(appGraph.prefsStore.llmBaseUrl) }
     var model by remember { mutableStateOf(appGraph.prefsStore.llmModel) }
-    var showKey by remember { mutableStateOf(false) }
+    var modelCatalog by remember { mutableStateOf(appGraph.prefsStore.llmModelCatalog) }
 
+    var showKey by remember { mutableStateOf(false) }
+    var providerMenuExpanded by remember { mutableStateOf(false) }
+    var protocolMenuExpanded by remember { mutableStateOf(false) }
+    var customAdvancedExpanded by remember { mutableStateOf(false) }
+    var addModelExpanded by remember { mutableStateOf(false) }
+    var pendingNewModel by remember { mutableStateOf("") }
+
+    var fetchingModels by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testSuccess by remember { mutableStateOf<Boolean?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
-    val presets = listOf(
-        Triple("DeepSeek Chat", "https://api.deepseek.com/v1", "deepseek-chat"),
-        Triple("OpenAI 4o-mini", "https://api.openai.com/v1", "gpt-4o-mini"),
-        Triple("通义千问 Plus", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
-    )
+    fun persistConfig() {
+        val effectiveProviderId = if (customMode) {
+            customProviderId.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "").ifEmpty { "custom-gateway" }
+        } else {
+            activeSpec.id
+        }
+        val effectiveProtocol = if (customMode) protocol else activeSpec.protocol
+        val effectiveModel = model.trim().ifEmpty {
+            if (customMode) modelCatalog.firstOrNull().orEmpty() else activeSpec.defaultModel
+        }
+        val effectiveCatalog = (if (customMode) modelCatalog else (activeSpec.recommendedModels + modelCatalog))
+            .let { if (effectiveModel.isNotEmpty()) it + effectiveModel else it }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        model = effectiveModel
+        modelCatalog = effectiveCatalog
+        appGraph.updateLlmConfig(
+            baseUrl = baseUrl,
+            apiKey = apiKey,
+            model = effectiveModel,
+            protocol = effectiveProtocol,
+            providerId = effectiveProviderId,
+            customMode = customMode,
+            customName = customName,
+            modelCatalog = effectiveCatalog,
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -383,63 +448,549 @@ private fun LlmConfigSubpage(appGraph: AppGraph) {
                 color = scheme.surface,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "常用 OpenAI 兼容预设",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onSurfaceVariant,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        presets.forEach { (label, url, mdl) ->
-                            FilterChip(
-                                selected = baseUrl == url && model == mdl,
-                                onClick = {
-                                    baseUrl = url
-                                    model = mdl
-                                },
-                                label = { Text(label, fontSize = 11.5.sp) },
-                            )
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // 顶部 Harness 双模式切换栏：第三方模型提供商 | 自定义模型 API
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = scheme.surfaceContainerHighest.copy(alpha = 0.68f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            listOf(
+                                false to "第三方模型提供商",
+                                true to "自定义模型 API",
+                            ).forEach { (isCustomTab, tabTitle) ->
+                                val selected = customMode == isCustomTab
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) scheme.surface else scheme.surface.copy(alpha = 0f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            customMode = isCustomTab
+                                            statusMessage = null
+                                            if (!isCustomTab) {
+                                                baseUrl = activeSpec.baseUrl
+                                                protocol = activeSpec.protocol
+                                                if (model !in activeSpec.recommendedModels && model !in modelCatalog) {
+                                                    model = activeSpec.defaultModel
+                                                }
+                                            }
+                                        },
+                                ) {
+                                    Text(
+                                        text = tabTitle,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    OutlinedTextField(
-                        value = apiKey,
-                        onValueChange = { apiKey = it },
-                        label = { Text("API Key（本地加密存储，直连官方服务）") },
-                        singleLine = true,
-                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { showKey = !showKey }) {
-                                Icon(
-                                    if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = "显示/隐藏密钥",
+                    if (!customMode) {
+                        // ── 模式 1：内置第三方模型提供商（默认 DeepSeek）──────────────────────
+                        Text(
+                            text = "从内置目录中选择 DeepSeek、通义千问、Kimi、OpenAI、Claude 等提供商，填入 API 密钥即可使用。",
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = scheme.onSurfaceVariant,
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "提供商",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                            )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = scheme.surfaceContainerLow,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { providerMenuExpanded = true },
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = activeSpec.displayName,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = scheme.onSurface,
+                                            )
+                                            Text(
+                                                text = "${activeSpec.id} · ${activeSpec.protocol.displayName}",
+                                                fontSize = 11.sp,
+                                                color = scheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.ArrowDropDown,
+                                            contentDescription = "切换提供商",
+                                            tint = scheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+
+                                DropdownMenu(
+                                    expanded = providerMenuExpanded,
+                                    onDismissRequest = { providerMenuExpanded = false },
+                                ) {
+                                    LlmProviderCatalog.providers.forEach { spec ->
+                                        val isCurrent = spec.id == activeSpec.id
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text(
+                                                        text = spec.displayName,
+                                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                                        fontSize = 13.5.sp,
+                                                    )
+                                                    Text(
+                                                        text = "${spec.defaultModel} · ${spec.id}",
+                                                        fontSize = 11.sp,
+                                                        color = scheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            },
+                                            trailingIcon = {
+                                                if (isCurrent) {
+                                                    Icon(
+                                                        Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        tint = scheme.primary,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            },
+                                            onClick = {
+                                                providerMenuExpanded = false
+                                                selectedProviderId = spec.id
+                                                baseUrl = spec.baseUrl
+                                                protocol = spec.protocol
+                                                model = spec.defaultModel
+                                                modelCatalog = spec.recommendedModels
+                                                testSuccess = null
+                                                statusMessage = null
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = apiKey,
+                            onValueChange = { apiKey = it },
+                            label = { Text("API 密钥") },
+                            placeholder = { Text(activeSpec.keyHint) },
+                            singleLine = true,
+                            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showKey = !showKey }) {
+                                    Icon(
+                                        if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = "显示/隐藏密钥",
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        if (apiKey.isBlank()) {
+                            Text(
+                                text = "尚未填入密钥；请填写「${activeSpec.displayName}」API 密钥，凭据仅加密存储在当前设备。",
+                                fontSize = 11.5.sp,
+                                color = scheme.primary,
+                            )
+                        }
+
+                        // 模型选择 + 获取可用模型
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "主力模型",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                enabled = !fetchingModels,
+                                onClick = {
+                                    scope.launch {
+                                        fetchingModels = true
+                                        val res = appGraph.llmClient.fetchAvailableModels(
+                                            targetBaseUrl = baseUrl,
+                                            targetApiKey = apiKey,
+                                            targetProtocol = activeSpec.protocol,
+                                        )
+                                        fetchingModels = false
+                                        res.onSuccess { fetched ->
+                                            modelCatalog = (activeSpec.recommendedModels + fetched).distinct()
+                                            if (model.isBlank() || model !in modelCatalog) {
+                                                model = fetched.firstOrNull() ?: activeSpec.defaultModel
+                                            }
+                                            testSuccess = true
+                                            statusMessage = "已同步 ${fetched.size} 个可用模型"
+                                        }.onFailure { err ->
+                                            testSuccess = false
+                                            statusMessage = err.localizedMessage ?: "拉取模型目录失败"
+                                        }
+                                    }
+                                },
+                            ) {
+                                if (fetchingModels) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(5.dp))
+                                } else {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                Text("获取可用模型", fontSize = 12.sp)
+                            }
+                        }
+
+                        val presetModels = remember(activeSpec, modelCatalog, model) {
+                            (activeSpec.recommendedModels + modelCatalog + listOf(model))
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                                .distinct()
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            presetModels.forEach { mdl ->
+                                FilterChip(
+                                    selected = model == mdl,
+                                    onClick = { model = mdl },
+                                    label = { Text(mdl, fontSize = 11.5.sp) },
                                 )
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                        }
 
-                    OutlinedTextField(
-                        value = baseUrl,
-                        onValueChange = { baseUrl = it },
-                        label = { Text("API Endpoint Base URL") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                        HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.55f))
 
-                    OutlinedTextField(
-                        value = model,
-                        onValueChange = { model = it },
-                        label = { Text("模型名称 (Model ID)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                        // 可折叠 > 自定义设置（镜像网关地址 / 手动指定 Model ID）
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { customAdvancedExpanded = !customAdvancedExpanded }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = if (customAdvancedExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "自定义设置",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+
+                        AnimatedVisibility(visible = customAdvancedExpanded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(
+                                    value = baseUrl,
+                                    onValueChange = { baseUrl = it },
+                                    label = { Text("API 地址（如需使用代理/中转镜像可修改）") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = model,
+                                    onValueChange = { model = it },
+                                    label = { Text("自定义 Model ID") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    } else {
+                        // ── 模式 2：自定义模型 API（中转站 / 自部署 / 三协议网关）──────────────
+                        Text(
+                            text = "连接中转站、自部署服务或其他兼容 OpenAI / Anthropic / Gemini 协议的接口，需填写 API 地址、协议和模型。",
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = scheme.onSurfaceVariant,
+                        )
+
+                        OutlinedTextField(
+                            value = customProviderId,
+                            onValueChange = { customProviderId = it },
+                            label = { Text("Provider ID") },
+                            placeholder = { Text("acme-gateway") },
+                            supportingText = {
+                                Text("以小写字母开头的标识，在请求中唯一标识该提供商，并用于派生凭据名。", fontSize = 11.sp)
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        OutlinedTextField(
+                            value = customName,
+                            onValueChange = { customName = it },
+                            label = { Text("显示名称") },
+                            placeholder = { Text("如：校内网关 / DeepSeek 中转") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        OutlinedTextField(
+                            value = baseUrl,
+                            onValueChange = { baseUrl = it },
+                            label = { Text("API 地址") },
+                            placeholder = { Text("https://gateway.example/v1") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "API 协议",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                            )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = scheme.surfaceContainerLow,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { protocolMenuExpanded = true },
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = protocol.displayName,
+                                            fontSize = 13.5.sp,
+                                            color = scheme.onSurface,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.ArrowDropDown,
+                                            contentDescription = "选择协议",
+                                            tint = scheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = protocolMenuExpanded,
+                                    onDismissRequest = { protocolMenuExpanded = false },
+                                ) {
+                                    LlmProtocol.entries.forEach { proto ->
+                                        DropdownMenuItem(
+                                            text = { Text(proto.displayName, fontSize = 13.5.sp) },
+                                            trailingIcon = {
+                                                if (proto == protocol) {
+                                                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                }
+                                            },
+                                            onClick = {
+                                                protocolMenuExpanded = false
+                                                protocol = proto
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = apiKey,
+                            onValueChange = { apiKey = it },
+                            label = { Text("API 密钥") },
+                            placeholder = { Text("输入 API 密钥") },
+                            singleLine = true,
+                            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showKey = !showKey }) {
+                                    Icon(
+                                        if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = "显示/隐藏密钥",
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "模型目录",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                enabled = !fetchingModels,
+                                onClick = {
+                                    scope.launch {
+                                        fetchingModels = true
+                                        val res = appGraph.llmClient.fetchAvailableModels(
+                                            targetBaseUrl = baseUrl,
+                                            targetApiKey = apiKey,
+                                            targetProtocol = protocol,
+                                        )
+                                        fetchingModels = false
+                                        res.onSuccess { fetched ->
+                                            modelCatalog = (modelCatalog + fetched).distinct()
+                                            if (model.isBlank() || model !in modelCatalog) {
+                                                model = fetched.firstOrNull().orEmpty()
+                                            }
+                                            testSuccess = true
+                                            statusMessage = "已获取 ${fetched.size} 个可用模型"
+                                        }.onFailure { err ->
+                                            testSuccess = false
+                                            statusMessage = err.localizedMessage ?: "拉取模型目录失败"
+                                        }
+                                    }
+                                },
+                            ) {
+                                if (fetchingModels) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(5.dp))
+                                } else {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                Text("获取可用模型", fontSize = 12.sp)
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = scheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (modelCatalog.isEmpty()) {
+                                Text(
+                                    text = "模型选择器中暂无已收录模型；点击下方「+ 添加模型」或手动输入 ID 也可直接发送。",
+                                    fontSize = 12.sp,
+                                    color = scheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp),
+                                )
+                            } else {
+                                FlowRow(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    modelCatalog.forEach { mdl ->
+                                        FilterChip(
+                                            selected = model == mdl,
+                                            onClick = { model = mdl },
+                                            label = { Text(mdl, fontSize = 11.5.sp) },
+                                            trailingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "移除模型",
+                                                    modifier = Modifier
+                                                        .size(14.dp)
+                                                        .clickable {
+                                                            modelCatalog = modelCatalog.filterNot { it == mdl }
+                                                            if (model == mdl) {
+                                                                model = modelCatalog.firstOrNull().orEmpty()
+                                                            }
+                                                        },
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = model,
+                            onValueChange = { model = it },
+                            label = { Text("当前启用 Model ID") },
+                            placeholder = { Text("例如 deepseek-chat / gpt-5-mini / claude-sonnet-4-5") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { addModelExpanded = !addModelExpanded },
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("添加模型", fontSize = 12.5.sp)
+                            }
+                        }
+
+                        AnimatedVisibility(visible = addModelExpanded) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedTextField(
+                                    value = pendingNewModel,
+                                    onValueChange = { pendingNewModel = it },
+                                    label = { Text("新模型 ID") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Button(
+                                    onClick = {
+                                        val clean = pendingNewModel.trim()
+                                        if (clean.isNotEmpty()) {
+                                            modelCatalog = (modelCatalog + clean).distinct()
+                                            model = clean
+                                            pendingNewModel = ""
+                                            addModelExpanded = false
+                                        }
+                                    },
+                                ) {
+                                    Text("确认")
+                                }
+                            }
+                        }
+                    }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
                             onClick = {
-                                appGraph.updateLlmConfig(baseUrl, apiKey, model)
+                                persistConfig()
                                 testSuccess = true
                                 statusMessage = "配置已加密保存到本地手机"
                             },
@@ -450,7 +1001,7 @@ private fun LlmConfigSubpage(appGraph: AppGraph) {
                         Button(
                             enabled = !testing,
                             onClick = {
-                                appGraph.updateLlmConfig(baseUrl, apiKey, model)
+                                persistConfig()
                                 scope.launch {
                                     testing = true
                                     statusMessage = null
@@ -842,13 +1393,13 @@ private fun AppearanceSubpage(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.SmartToy, contentDescription = null, tint = scheme.primary)
                         Spacer(Modifier.width(8.dp))
-                        Text("「智友」智能避让策略", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                        Text("「智友」停靠位置", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                     }
 
                     AvoidPolicyOption(
                         selected = !uiPrefs.orbTopSafeMode,
-                        title = "Dock 同排伴侣 + 滚动贴边隐退（推荐）",
-                        subtitle = "平时与悬浮 Dock 并排居于安全带，列表滑动时半贴右边让出卡片与复选框",
+                        title = "Dock 同排伴侣停靠（推荐）",
+                        subtitle = "与悬浮 Dock 并排居于底部安全带，始终保持稳定位置不随滑动乱跑",
                         onClick = { appGraph.prefsStore.setOrbTopSafeMode(false) },
                     )
 

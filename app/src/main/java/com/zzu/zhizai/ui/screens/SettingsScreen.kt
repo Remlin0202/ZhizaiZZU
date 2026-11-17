@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zzu.zhizai.core.AppGraph
+import com.zzu.zhizai.core.agent.LlmProviderCatalog
 import com.zzu.zhizai.domain.EnergyStats
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -389,7 +390,17 @@ fun SettingsScreen(
                         title = MineSubpage.LLM.title,
                         subtitle = MineSubpage.LLM.subtitle,
                         trailingBadge = if (appGraph.llmClient.isConfigured()) {
-                            appGraph.prefsStore.llmModel
+                            val providerLabel = if (appGraph.prefsStore.llmCustomMode) {
+                                appGraph.prefsStore.llmCustomName.ifBlank {
+                                    appGraph.prefsStore.llmProviderId.ifBlank { "自定义" }
+                                }
+                            } else {
+                                LlmProviderCatalog.findById(appGraph.prefsStore.llmProviderId)?.displayName
+                                    ?.substringBefore(" ")
+                                    ?.substringBefore("·")
+                                    ?: "DeepSeek"
+                            }
+                            "$providerLabel · ${appGraph.prefsStore.llmModel}"
                         } else {
                             "待配 Key"
                         },

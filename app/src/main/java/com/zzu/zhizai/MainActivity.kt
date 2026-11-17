@@ -40,14 +40,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zzu.zhizai.core.AppGraph
@@ -68,7 +64,6 @@ import com.zzu.zhizai.ui.screens.NewsRadarScreen
 import com.zzu.zhizai.ui.screens.SettingsScreen
 import com.zzu.zhizai.ui.theme.ZhizaiTheme
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 
 internal data class PredictiveBackVisual(
@@ -243,49 +238,8 @@ fun MainAppScaffold(
     var orbSlotCenterInWindow by remember { mutableStateOf(Offset.Zero) }
     var orbVisualSizePx by remember { mutableFloatStateOf(0f) }
 
-    // 根级滚动监测：滚动中「智友」伴侣球自动半贴边让位，停稳 850ms 后丝滑回位
-    var scrollPulse by remember { mutableLongStateOf(0L) }
-    var isListScrolling by remember { mutableStateOf(false) }
-
-    LaunchedEffect(scrollPulse) {
-        if (scrollPulse > 0L) {
-            isListScrolling = true
-            delay(850)
-            isListScrolling = false
-        }
-    }
-
     LaunchedEffect(assistantOpen) {
         appGraph.agentEngine.setWindowVisible(assistantOpen)
-    }
-
-    val nestedScrollDetector = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (kotlin.math.abs(available.y) > 1.5f) {
-                    scrollPulse += 1L
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource,
-            ): Offset {
-                if (kotlin.math.abs(consumed.y) > 1.5f) {
-                    scrollPulse += 1L
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (kotlin.math.abs(available.y) > 120f) {
-                    scrollPulse += 1L
-                }
-                return Velocity.Zero
-            }
-        }
     }
 
     var backProgress by remember { mutableFloatStateOf(0f) }
@@ -442,7 +396,6 @@ fun MainAppScaffold(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .nestedScroll(nestedScrollDetector)
                 .graphicsLayer {
                     if (dailyIntroActive) {
                         alpha = dailySplashTransition.homeContentAlpha
@@ -567,7 +520,7 @@ fun MainAppScaffold(
                 dockLayout = uiPrefs.dockLayout,
                 dockWidthPx = dockWidthPx,
                 avoidMode = avoidMode,
-                isListScrolling = isListScrolling,
+                isListScrolling = false,
                 inSubpage = activeSubpage != null,
                 pendingReminder = pendingReminder,
                 containerSize = containerSize,

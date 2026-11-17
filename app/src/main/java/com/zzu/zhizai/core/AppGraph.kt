@@ -9,6 +9,7 @@ import android.util.Log
 import android.widget.Toast
 import com.zzu.zhizai.core.agent.AgentEngine
 import com.zzu.zhizai.core.agent.LlmClient
+import com.zzu.zhizai.core.agent.LlmProtocol
 import com.zzu.zhizai.core.crypto.Crypto
 import com.zzu.zhizai.core.net.HttpClients
 import com.zzu.zhizai.core.plugin.AlarmPlugin
@@ -121,14 +122,29 @@ class AppGraph(private val context: Context) {
             baseUrl = prefsStore.llmBaseUrl,
             apiKey = tokenStore.llmApiKey,
             model = prefsStore.llmModel,
+            protocol = LlmProtocol.fromId(prefsStore.llmProtocol),
         )
     }
 
-    fun updateLlmConfig(baseUrl: String, apiKey: String, model: String) {
+    fun updateLlmConfig(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        protocol: LlmProtocol = LlmProtocol.fromId(prefsStore.llmProtocol),
+        providerId: String = prefsStore.llmProviderId,
+        customMode: Boolean = prefsStore.llmCustomMode,
+        customName: String = prefsStore.llmCustomName,
+        modelCatalog: List<String> = prefsStore.llmModelCatalog,
+    ) {
         prefsStore.llmBaseUrl = baseUrl
         prefsStore.llmModel = model
+        prefsStore.llmProtocol = protocol.id
+        prefsStore.llmProviderId = providerId
+        prefsStore.llmCustomMode = customMode
+        prefsStore.llmCustomName = customName
+        prefsStore.llmModelCatalog = modelCatalog
         tokenStore.llmApiKey = apiKey
-        llmClient.updateConfig(prefsStore.llmBaseUrl, apiKey, prefsStore.llmModel)
+        llmClient.updateConfig(prefsStore.llmBaseUrl, apiKey, prefsStore.llmModel, protocol)
     }
 
     /** 学籍候选接口本次进程内只探测一次，避免每次同步都重复请求、反复覆盖剪贴板。 */

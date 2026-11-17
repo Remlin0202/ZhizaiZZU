@@ -196,9 +196,9 @@ class AssistantBallAndAgentStateTest {
             isListScrolling = true,
             inSubpage = false,
         )
-        assertTrue(rightVerticalScrolling.retreatShiftX > 0.dp)
-        assertEquals(8.dp, rightVerticalScrolling.bottomMargin)
-        assertTrue(rightVerticalScrolling.restingAlpha < 1f)
+        assertEquals(0.dp, rightVerticalScrolling.retreatShiftX)
+        assertEquals(4.dp, rightVerticalScrolling.bottomMargin)
+        assertEquals(1f, rightVerticalScrolling.restingAlpha, 0.001f)
 
         val leftVertical = computeOrbPlacement(
             morphOpen = false,
@@ -222,9 +222,9 @@ class AssistantBallAndAgentStateTest {
             isListScrolling = true,
             inSubpage = false,
         )
-        assertTrue(scrolling.retreatShiftX > 0.dp)
-        assertTrue(scrolling.restingAlpha < 1f)
-        assertTrue(scrolling.bottomMargin > 100.dp)
+        assertEquals(0.dp, scrolling.retreatShiftX)
+        assertEquals(1f, scrolling.restingAlpha, 0.001f)
+        assertEquals(0.dp, scrolling.bottomMargin)
 
         val topSafe = computeOrbPlacement(
             morphOpen = false,
