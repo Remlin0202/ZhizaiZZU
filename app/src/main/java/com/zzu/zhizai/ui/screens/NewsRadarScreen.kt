@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.AddTask
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -60,6 +61,8 @@ import com.zzu.zhizai.core.AppGraph
 import com.zzu.zhizai.data.model.CampusNews
 import com.zzu.zhizai.data.model.TodoItem
 import com.zzu.zhizai.data.model.TodoSource
+import com.zzu.zhizai.data.news.NewsScorer
+import com.zzu.zhizai.data.news.NewsSortMode
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -83,6 +86,7 @@ fun NewsRadarScreen(
     val scheme = MaterialTheme.colorScheme
 
     val profile by appGraph.userProfile.collectAsStateWithLifecycle()
+    val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
     val allNews by appGraph.newsRepo.observeAllNews().collectAsState(initial = emptyList())
 
     var selectedTag by remember { mutableStateOf("全部") }
@@ -136,13 +140,13 @@ fun NewsRadarScreen(
         appGraph.newsRepo.rescoreAllByProfile()
     }
 
-    val visibleNews = remember(allNews, selectedTag) {
+    val visibleNews = remember(allNews, selectedTag, uiPrefs.newsSortMode) {
         val list = if (selectedTag == "全部") {
             allNews
         } else {
             allNews.filter { it.tag.contains(selectedTag, ignoreCase = true) || it.title.contains(selectedTag) }
         }
-        list.sortedWith(compareByDescending<CampusNews> { it.matchScore }.thenByDescending { it.publishDate })
+        NewsScorer.sortNews(list, uiPrefs.newsSortMode)
     }
 
     val headerReserveEnd by animateDpAsState(
@@ -242,14 +246,22 @@ fun NewsRadarScreen(
         }
 
         item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(RADAR_TAGS) { tag ->
-                    FilterChip(
-                        selected = selectedTag == tag,
-                        onClick = { selectedTag = tag },
-                        label = { Text(tag, fontSize = 12.5.sp) },
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(RADAR_TAGS) { tag ->
+                        FilterChip(
+                            selected = selectedTag == tag,
+                            onClick = { selectedTag = tag },
+                            label = { Text(tag, fontSize = 12.5.sp) },
+                        )
+                    }
                 }
+                NewsSortControlRow(
+                    visibleCount = visibleNews.size,
+                    selectedTag = selectedTag,
+                    sortMode = uiPrefs.newsSortMode,
+                    onSelectMode = { mode -> appGraph.prefsStore.setNewsSortMode(mode) },
+                )
             }
         }
 
@@ -516,6 +528,78 @@ private fun RadarNewsCard(
                     loading = false,
                     onClick = onOpenOriginal,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewsSortControlRow(
+    visibleCount: Int,
+    selectedTag: String,
+    sortMode: NewsSortMode,
+    onSelectMode: (NewsSortMode) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val countLabel = if (selectedTag == "全部") {
+            "共 $visibleCount 条公告"
+        } else {
+            "共 $visibleCount 条「$selectedTag」公告"
+        }
+        Text(
+            text = countLabel,
+            fontSize = 11.5.sp,
+            color = scheme.onSurfaceVariant,
+        )
+
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = scheme.surfaceVariant.copy(alpha = 0.65f),
+        ) {
+            Row(
+                modifier = Modifier.padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                NewsSortMode.entries.forEach { mode ->
+                    val selected = mode == sortMode
+                    val icon = when (mode) {
+                        NewsSortMode.MATCH_SCORE -> Icons.Rounded.AutoAwesome
+                        NewsSortMode.TIME_DESC -> Icons.Rounded.Schedule
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) scheme.surface else androidx.compose.ui.graphics.Color.Transparent,
+                        tonalElevation = if (selected) 1.dp else 0.dp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { onSelectMode(mode) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = mode.label,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
         }
     }

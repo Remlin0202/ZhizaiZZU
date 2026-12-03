@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import com.zzu.zhizai.core.agent.LlmProtocol
 import com.zzu.zhizai.core.agent.LlmProviderCatalog
 import com.zzu.zhizai.data.model.UserProfile
+import com.zzu.zhizai.data.news.NewsSortMode
 import com.zzu.zhizai.ui.components.DockLayoutMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +18,7 @@ data class UiPrefs(
     val adaptiveAlarmEnabled: Boolean = true,
     val disabledPluginIds: Set<String> = emptySet(),
     val onboardingCompleted: Boolean = false,
+    val newsSortMode: NewsSortMode = NewsSortMode.MATCH_SCORE,
 )
 
 /**
@@ -77,12 +79,20 @@ class AppPrefsStore(context: Context) {
         _uiPrefsFlow.value = _uiPrefsFlow.value.copy(onboardingCompleted = completed)
     }
 
+    fun setNewsSortMode(mode: NewsSortMode) {
+        prefs.edit().putString(KEY_UI_NEWS_SORT, mode.name).apply()
+        _uiPrefsFlow.value = _uiPrefsFlow.value.copy(newsSortMode = mode)
+    }
+
     private fun loadUiPrefs(): UiPrefs {
         val savedLayoutName = prefs.getString(KEY_UI_DOCK_LAYOUT, null)
         val legacyRight = prefs.getBoolean(KEY_UI_DOCK_RIGHT, false)
         val dockLayout = savedLayoutName
             ?.let { name -> DockLayoutMode.entries.firstOrNull { it.name == name } }
             ?: if (legacyRight) DockLayoutMode.BOTTOM_RIGHT else DockLayoutMode.BOTTOM_CENTER
+        val newsSortMode = prefs.getString(KEY_UI_NEWS_SORT, null)
+            ?.let { name -> NewsSortMode.entries.firstOrNull { it.name == name } }
+            ?: NewsSortMode.MATCH_SCORE
         return UiPrefs(
             dynamicColorEnabled = prefs.getBoolean(KEY_UI_DYNAMIC_COLOR, true),
             dockLayout = dockLayout,
@@ -90,6 +100,7 @@ class AppPrefsStore(context: Context) {
             adaptiveAlarmEnabled = prefs.getBoolean(KEY_UI_ADAPTIVE_ALARM, true),
             disabledPluginIds = prefs.getStringSet(KEY_UI_DISABLED_PLUGINS, emptySet()).orEmpty().toSet(),
             onboardingCompleted = prefs.getBoolean(KEY_UI_ONBOARDING_COMPLETED, false),
+            newsSortMode = newsSortMode,
         )
     }
 
@@ -296,5 +307,6 @@ class AppPrefsStore(context: Context) {
         private const val KEY_UI_ADAPTIVE_ALARM = "ui_adaptive_alarm"
         private const val KEY_UI_DISABLED_PLUGINS = "ui_disabled_plugins"
         private const val KEY_UI_ONBOARDING_COMPLETED = "ui_onboarding_completed"
+        private const val KEY_UI_NEWS_SORT = "ui_news_sort"
     }
 }

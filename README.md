@@ -7,8 +7,10 @@
 [![Android](https://img.shields.io/badge/Android-12%2B-3ddc84?style=flat&logo=android&logoColor=white)](#技术栈)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7f52ff?style=flat&logo=kotlin&logoColor=white)](#技术栈)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-M3-4285F4?style=flat&logo=jetpackcompose&logoColor=white)](#技术栈)
-[![Agent](https://img.shields.io/badge/Agent-ohmypi%20Architecture-FF6F00?style=flat)](#智能体架构)
-[![Privacy](https://img.shields.io/badge/Privacy-100%25%20On--Device-success?style=flat)](#隐私与安全)
+[![Agent](https://img.shields.io/badge/Agent-ohmypi%20Architecture-FF6F00?style=flat)](#三-技术架构与规范)
+[![Privacy](https://img.shields.io/badge/Privacy-100%25%20On--Device-success?style=flat)](#四-隐私合规与安全承诺)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat)](LICENSE)
+[![Reference: ZZUPocket](https://img.shields.io/badge/Reference-ZZUPocket-2ea44f?style=flat)](THIRD_PARTY_NOTICES.md)
 
 ---
 
@@ -89,7 +91,7 @@
 ### 编译调试
 ```bash
 # 克隆仓库
-git clone https://github.com/.../AGENTS_Contest.git
+git clone https://github.com/<your-org-or-user>/AGENTS_Contest.git
 cd AGENTS_Contest
 
 # 编译 Debug APK
@@ -98,3 +100,15 @@ cd AGENTS_Contest
 # 安装至手机设备
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
+
+---
+
+## 六、 开源协议与引用致谢
+
+本项目基于 **[MIT License](LICENSE)** 开源发布。
+
+在研发过程中，本项目借鉴了以下优秀开源项目的架构思想与校内协议研究，并对所集成的第三方开源组件深表感谢（完整版本与许可明细请见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）：
+
+- **[ZZUPocket](https://github.com/3beuml/ZZUPocket)**（MIT License）：参考郑州大学校园客户端的 CAS 登录、教务课表/空教室查询、一卡通与六大校区宿舍电表编码规则思路（含对 `Illustar0/ZZU.Py` 与 `Elykia093/ZZU-Electricity-Monitor` 协议研究的致谢）；
+- **[oh-my-pi (`ohmypi`)](https://github.com/can1357/oh-my-pi)**（MIT License）：借鉴端侧 Tool Calling 循环调度与插件化 Harness 规范；
+- **核心第三方库**：Jetpack Compose / AndroidX（Apache-2.0）、Kotlin / Coroutines / Serialization（Apache-2.0）、OkHttp（Apache-2.0）、jsoup（MIT）、Rive Android（MIT）、MaterialKolor / `material-color-utilities`（MIT / Apache-2.0）、JUnit 4（EPL-1.0）。

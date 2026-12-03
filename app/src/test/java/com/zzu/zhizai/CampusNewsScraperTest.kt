@@ -4,6 +4,7 @@ import com.zzu.zhizai.data.model.CampusNews
 import com.zzu.zhizai.data.model.UserProfile
 import com.zzu.zhizai.data.news.CampusNewsScraper
 import com.zzu.zhizai.data.news.NewsScorer
+import com.zzu.zhizai.data.news.NewsSortMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -138,5 +139,57 @@ class CampusNewsScraperTest {
             fullText = detail.fullText,
         )
         assertEquals("2026年11月20日 17:00", draft.deadlineText)
+    }
+
+    @Test
+    fun `sorts campus news by match score or latest publish date accurately`() {
+        val sample = listOf(
+            CampusNews(
+                id = "a",
+                title = "高匹配旧通知",
+                sourceDepartment = "教务处",
+                publishDate = "2026-10-05",
+                url = "https://example.com/a",
+                matchScore = 96,
+            ),
+            CampusNews(
+                id = "b",
+                title = "最新低分日常",
+                sourceDepartment = "校办",
+                publishDate = "2026年11月22日",
+                url = "https://example.com/b",
+                matchScore = 62,
+            ),
+            CampusNews(
+                id = "c",
+                title = "次新同分高匹配",
+                sourceDepartment = "学工网",
+                publishDate = "2026/11/5",
+                url = "https://example.com/c",
+                matchScore = 96,
+            ),
+            CampusNews(
+                id = "d",
+                title = "最新同日次高分",
+                sourceDepartment = "学工网",
+                publishDate = "2026-11-22",
+                url = "https://example.com/d",
+                matchScore = 88,
+            ),
+            CampusNews(
+                id = "e",
+                title = "无日期兜底公告",
+                sourceDepartment = "综合",
+                publishDate = "",
+                url = "https://example.com/e",
+                matchScore = 70,
+            ),
+        )
+
+        val byMatch = NewsScorer.sortNews(sample, NewsSortMode.MATCH_SCORE).map { it.id }
+        assertEquals(listOf("c", "a", "d", "e", "b"), byMatch)
+
+        val byTime = NewsScorer.sortNews(sample, NewsSortMode.TIME_DESC).map { it.id }
+        assertEquals(listOf("d", "b", "c", "a", "e"), byTime)
     }
 }

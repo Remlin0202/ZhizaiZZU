@@ -6,10 +6,35 @@ import com.zzu.zhizai.data.model.UserProfile
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
+/** 资讯雷达列表排序方式 */
+enum class NewsSortMode(val label: String) {
+    MATCH_SCORE("推荐优先"),
+    TIME_DESC("按时间"),
+}
+
 /**
- * 校园资讯本地分类、个人画像匹配评分与离线待办提炼兜底器
+ * 校园资讯本地分类、个人画像匹配评分、排序与离线待办提炼兜底器
  */
 object NewsScorer {
+
+    fun sortNews(
+        newsList: List<CampusNews>,
+        mode: NewsSortMode,
+    ): List<CampusNews> = when (mode) {
+        NewsSortMode.MATCH_SCORE -> newsList.sortedWith(
+            compareByDescending<CampusNews> { it.matchScore }
+                .thenByDescending { dateSortKey(it.publishDate) }
+                .thenBy { it.title },
+        )
+        NewsSortMode.TIME_DESC -> newsList.sortedWith(
+            compareByDescending<CampusNews> { dateSortKey(it.publishDate) }
+                .thenByDescending { it.matchScore }
+                .thenBy { it.title },
+        )
+    }
+
+    private fun dateSortKey(publishDate: String): String =
+        CampusNewsScraper.normalizeDate(publishDate)
 
     fun classifyTag(title: String, snippet: String = ""): String {
         val text = "$title $snippet"
