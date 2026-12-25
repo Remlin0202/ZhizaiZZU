@@ -134,7 +134,10 @@ class AgentEngine(
     private fun buildReminderSummary(content: String): String {
         val clean = content.lineSequence()
             .firstOrNull { it.isNotBlank() }
+            ?.replace(Regex("""^\s*(#{1,6}\s+|>\s*|[-*+•]\s+|\d+[.)]\s+)"""), "")
             ?.replace("**", "")
+            ?.replace("__", "")
+            ?.replace("`", "")
             ?.trim()
             .orEmpty()
         return when {

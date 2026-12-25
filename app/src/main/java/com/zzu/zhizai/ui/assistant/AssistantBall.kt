@@ -646,6 +646,16 @@ internal fun snapHorizontalEdgeOffset(
     return clamped.copy(x = snappedX)
 }
 
+internal fun resolveTapMood(
+    currentMood: BallMood,
+    isThinking: Boolean,
+    apiConfigured: Boolean,
+): BallMood = when {
+    isThinking -> currentMood
+    !apiConfigured -> BallMood.CLICK
+    else -> BallMood.IDLE
+}
+
 internal fun sampleSwayOffsetRatio(mood: BallMood, progress: Float): Offset {
     val spec = SWAY_SPECS[mood] ?: return Offset.Zero
     if (progress <= 0f || progress >= 1f) return Offset.Zero
@@ -818,6 +828,7 @@ fun AssistantBallOverlay(
 
     val isThinking by appGraph.agentEngine.isThinking.collectAsStateWithLifecycle()
     val agentStatus by appGraph.agentEngine.statusText.collectAsStateWithLifecycle()
+    val apiConfigured by appGraph.llmClient.isConfiguredFlow.collectAsStateWithLifecycle()
 
     var mood by remember { mutableStateOf(BallMood.IDLE) }
     var clickNonce by remember { mutableIntStateOf(0) }
@@ -1003,9 +1014,16 @@ fun AssistantBallOverlay(
         }
     }
 
+    LaunchedEffect(apiConfigured) {
+        if (apiConfigured && mood == BallMood.CLICK) {
+            mood = if (appGraph.agentEngine.isThinking.value) BallMood.THINKING_LOOP else BallMood.IDLE
+        }
+    }
+
     LaunchedEffect(mood, clickNonce, resumeNonce) {
         when (mood) {
             BallMood.IDLE -> {
+                swayPhase.snapTo(0f)
                 controller.toIdle()
                 while (true) {
                     if (controller.awaitLoopEnd(IDLE_LOOP_TIMEOUT_MS) == null) {
@@ -1069,6 +1087,12 @@ fun AssistantBallOverlay(
 
     // 气泡优先级：后台任务完成提醒 > 思考中进度状态（片头飞落尚未就位前暂不弹出）
     val showReminderPill = !pendingReminder.isNullOrBlank() && !chatOpen && appeared && clampedExternalAlpha > 0.92f
+    val latestApiConfigured by rememberUpdatedState(apiConfigured)
+    val latestIsThinking by rememberUpdatedState(isThinking)
+    val latestMood by rememberUpdatedState(mood)
+    val latestShowReminderPill by rememberUpdatedState(showReminderPill)
+    val latestOnReminderTap by rememberUpdatedState(onReminderTap)
+    val latestOnTap by rememberUpdatedState(onTap)
     val bubbleText = when {
         clampedExternalAlpha <= 0.92f -> null
         showReminderPill -> pendingReminder
@@ -1372,9 +1396,16 @@ fun AssistantBallOverlay(
                                     hopOffsetDp.animateTo(-8f, tween(95, easing = FastOutSlowInEasing))
                                     hopOffsetDp.animateTo(0f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
                                 }
-                                mood = BallMood.CLICK
-                                clickNonce++
-                                if (showReminderPill) onReminderTap() else onTap()
+                                val nextMood = resolveTapMood(
+                                    currentMood = latestMood,
+                                    isThinking = latestIsThinking,
+                                    apiConfigured = latestApiConfigured,
+                                )
+                                mood = nextMood
+                                if (nextMood == BallMood.CLICK) {
+                                    clickNonce++
+                                }
+                                if (latestShowReminderPill) latestOnReminderTap() else latestOnTap()
                             }
                         }
                     }

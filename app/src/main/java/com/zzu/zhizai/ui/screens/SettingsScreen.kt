@@ -86,6 +86,7 @@ fun SettingsScreen(
     val profile by appGraph.userProfile.collectAsStateWithLifecycle()
     val electricity by appGraph.electricityRepo.electricityFlow.collectAsStateWithLifecycle()
     val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
+    val llmConfigured by appGraph.llmClient.isConfiguredFlow.collectAsStateWithLifecycle()
 
     var showAcMeter by remember { mutableStateOf(false) }
     var showLoginDialog by remember { mutableStateOf(false) }
@@ -389,7 +390,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.SmartToy,
                         title = MineSubpage.LLM.title,
                         subtitle = MineSubpage.LLM.subtitle,
-                        trailingBadge = if (appGraph.llmClient.isConfigured()) {
+                        trailingBadge = if (llmConfigured) {
                             val providerLabel = if (appGraph.prefsStore.llmCustomMode) {
                                 appGraph.prefsStore.llmCustomName.ifBlank {
                                     appGraph.prefsStore.llmProviderId.ifBlank { "自定义" }

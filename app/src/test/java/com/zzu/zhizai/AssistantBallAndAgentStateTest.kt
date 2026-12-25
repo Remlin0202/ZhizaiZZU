@@ -19,6 +19,7 @@ import com.zzu.zhizai.ui.assistant.computeMorphWindowGeometry
 import com.zzu.zhizai.ui.assistant.computeTransformedSlotCenter
 import com.zzu.zhizai.ui.assistant.computeOrbPlacement
 import com.zzu.zhizai.ui.assistant.cubicEaseInOut
+import com.zzu.zhizai.ui.assistant.resolveTapMood
 import com.zzu.zhizai.ui.assistant.sampleSwayOffsetRatio
 import com.zzu.zhizai.ui.assistant.snapHorizontalEdgeOffset
 import com.zzu.zhizai.ui.onboarding.computeDailySplashTransition
@@ -434,5 +435,31 @@ class AssistantBallAndAgentStateTest {
 
         ProcessLaunchState.resetForTest()
         assertTrue(ProcessLaunchState.consumeColdLaunchSplash())
+    }
+
+    @Test
+    fun `resolveTapMood skips sad click animation when api is configured`() {
+        assertEquals(BallMood.IDLE, resolveTapMood(BallMood.IDLE, isThinking = false, apiConfigured = true))
+        assertEquals(BallMood.IDLE, resolveTapMood(BallMood.LOOK_AROUND, isThinking = false, apiConfigured = true))
+        assertEquals(BallMood.IDLE, resolveTapMood(BallMood.CLICK, isThinking = false, apiConfigured = true))
+
+        assertEquals(BallMood.THINKING_START, resolveTapMood(BallMood.THINKING_START, isThinking = true, apiConfigured = true))
+        assertEquals(BallMood.THINKING_LOOP, resolveTapMood(BallMood.THINKING_LOOP, isThinking = true, apiConfigured = true))
+
+        assertEquals(BallMood.CLICK, resolveTapMood(BallMood.IDLE, isThinking = false, apiConfigured = false))
+        assertEquals(BallMood.CLICK, resolveTapMood(BallMood.LOOK_AROUND, isThinking = false, apiConfigured = false))
+        assertEquals(BallMood.THINKING_LOOP, resolveTapMood(BallMood.THINKING_LOOP, isThinking = true, apiConfigured = false))
+    }
+
+    @Test
+    fun `llm client isConfiguredFlow reacts to api key updates`() {
+        val client = LlmClient(baseUrl = "https://api.deepseek.com/v1", apiKey = "", model = "deepseek-chat")
+        assertFalse(client.isConfiguredFlow.value)
+
+        client.updateConfig("https://api.deepseek.com/v1", "sk-test-key", "deepseek-chat")
+        assertTrue(client.isConfiguredFlow.value)
+
+        client.updateConfig("https://api.deepseek.com/v1", "   ", "deepseek-chat")
+        assertFalse(client.isConfiguredFlow.value)
     }
 }

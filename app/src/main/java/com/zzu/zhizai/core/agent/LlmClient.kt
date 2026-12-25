@@ -1,6 +1,9 @@
 package com.zzu.zhizai.core.agent
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -46,6 +49,9 @@ class LlmClient(
         encodeDefaults = true
     }
 
+    private val _isConfiguredFlow = MutableStateFlow(apiKey.isNotBlank())
+    val isConfiguredFlow: StateFlow<Boolean> = _isConfiguredFlow.asStateFlow()
+
     fun updateConfig(
         newBaseUrl: String,
         newApiKey: String,
@@ -56,6 +62,7 @@ class LlmClient(
         apiKey = newApiKey.trim()
         if (newModel.isNotBlank()) model = newModel.trim()
         protocol = newProtocol
+        _isConfiguredFlow.value = apiKey.isNotBlank()
     }
 
     fun currentBaseUrl(): String = baseUrl

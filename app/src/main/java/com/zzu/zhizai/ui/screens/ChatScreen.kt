@@ -73,6 +73,7 @@ import com.zzu.zhizai.data.model.Course
 import com.zzu.zhizai.data.model.DormElectricity
 import com.zzu.zhizai.data.model.EmptyClassroomResult
 import com.zzu.zhizai.ui.assistant.ZhiyouMiniAvatar
+import com.zzu.zhizai.ui.components.MarkdownText
 import java.util.Locale
 
 /**
@@ -96,7 +97,7 @@ fun ChatConversationPane(
     val currentStatus by agentEngine.statusText.collectAsStateWithLifecycle()
     val latestUiPayload by agentEngine.latestUiPayload.collectAsStateWithLifecycle()
     val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
-    val apiConfigured = appGraph.llmClient.isConfigured()
+    val apiConfigured by appGraph.llmClient.isConfiguredFlow.collectAsStateWithLifecycle()
 
     val displayMessages = remember(history) {
         if (history.isEmpty()) {
@@ -107,7 +108,7 @@ fun ChatConversationPane(
                 )
             )
         } else {
-            history.filter { it.role != "system" && it.role != "tool" }
+            history.filter { it.role != "system" && it.role != "tool" && it.content.isNotBlank() }
         }
     }
 
@@ -205,15 +206,23 @@ fun ChatConversationPane(
                             bottomStart = if (isUser) 18.dp else 6.dp,
                             bottomEnd = if (isUser) 6.dp else 18.dp,
                         ),
-                        modifier = Modifier.widthIn(max = 300.dp),
+                        modifier = Modifier.widthIn(max = if (isUser) 300.dp else 316.dp),
                     ) {
-                        Text(
-                            text = msg.content,
-                            color = if (isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                            fontSize = 13.5.sp,
-                            lineHeight = 19.sp,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-                        )
+                        if (isUser) {
+                            Text(
+                                text = msg.content,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontSize = 13.5.sp,
+                                lineHeight = 19.sp,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                            )
+                        } else {
+                            MarkdownText(
+                                markdown = msg.content,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                            )
+                        }
                     }
                 }
             }
