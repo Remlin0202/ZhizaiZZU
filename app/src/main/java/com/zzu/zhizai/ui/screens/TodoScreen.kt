@@ -59,9 +59,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zzu.zhizai.core.AppGraph
 import com.zzu.zhizai.data.model.TodoItem
 import com.zzu.zhizai.data.model.TodoSource
+import com.zzu.zhizai.data.prefs.AppFeature
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -229,6 +231,8 @@ fun TodoDraftDialog(
 fun TodoScreen(appGraph: AppGraph) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
+    val didaEnabled = uiPrefs.isFeatureEnabled(AppFeature.DIDA_SYNC)
     val allTodos by appGraph.todoDao.getAllTodosFlow().collectAsState(initial = emptyList())
 
     var selectedCategory by remember { mutableStateOf("全部") }
@@ -285,8 +289,10 @@ fun TodoScreen(appGraph: AppGraph) {
             TopAppBar(
                 title = { Text("智能待办", fontWeight = FontWeight.Bold, fontSize = 20.sp) },
                 actions = {
-                    IconButton(onClick = { showDidaDialog = true }) {
-                        Icon(Icons.Rounded.Sync, contentDescription = "滴答清单同步")
+                    if (didaEnabled) {
+                        IconButton(onClick = { showDidaDialog = true }) {
+                            Icon(Icons.Rounded.Sync, contentDescription = "滴答清单同步")
+                        }
                     }
                     IconButton(onClick = {
                         parseError = null

@@ -50,14 +50,17 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.zzu.zhizai.core.AppGraph
+import com.zzu.zhizai.data.prefs.AppFeature
 import com.zzu.zhizai.ui.assistant.AssistantBallOverlay
 import com.zzu.zhizai.ui.assistant.MorphAssistantWindow
 import com.zzu.zhizai.ui.assistant.OrbAvoidMode
 import com.zzu.zhizai.ui.components.DockLayoutMode
 import com.zzu.zhizai.ui.components.DockTab
 import com.zzu.zhizai.ui.components.FloatingDockOverlay
+import com.zzu.zhizai.ui.components.resolveVisibleDockTabs
 import com.zzu.zhizai.ui.onboarding.DailySplashTransition
 import com.zzu.zhizai.ui.onboarding.FirstLaunchSplashOverlay
+import com.zzu.zhizai.ui.onboarding.ONBOARDING_STEP_COUNT
 import com.zzu.zhizai.ui.onboarding.OnboardingTutorialOverlay
 import com.zzu.zhizai.ui.screens.CasLoginDialog
 import com.zzu.zhizai.ui.screens.HomeScreen
@@ -201,12 +204,29 @@ fun MainAppScaffold(
     val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
     val pendingReminder by appGraph.agentEngine.pendingReminder.collectAsStateWithLifecycle()
 
+    val radarEnabled = uiPrefs.isFeatureEnabled(AppFeature.RADAR)
+    val assistantEnabled = uiPrefs.isFeatureEnabled(AppFeature.ASSISTANT)
+    val todoEnabled = uiPrefs.isFeatureEnabled(AppFeature.TODO)
+    val visibleDockTabs = remember(radarEnabled) { resolveVisibleDockTabs(radarEnabled) }
+
     var selectedTab by remember { mutableStateOf(DockTab.TODAY) }
     var activeSubpage by remember { mutableStateOf<MineSubpage?>(null) }
     var requestedHomeSegment by remember { mutableStateOf<Int?>(null) }
     var homeSegmentNonce by remember { mutableLongStateOf(0L) }
 
     var assistantOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(radarEnabled) {
+        if (!radarEnabled && selectedTab == DockTab.RADAR) {
+            selectedTab = DockTab.TODAY
+        }
+    }
+
+    LaunchedEffect(assistantEnabled) {
+        if (!assistantEnabled && assistantOpen) {
+            assistantOpen = false
+        }
+    }
 
     LaunchedEffect(widgetDestNonce) {
         if (widgetDestNonce > 0L && !widgetDest.isNullOrBlank()) {
@@ -220,7 +240,7 @@ fun MainAppScaffold(
                 }
                 WidgetUpdater.DEST_TODO -> {
                     selectedTab = DockTab.TODAY
-                    requestedHomeSegment = 1
+                    requestedHomeSegment = if (todoEnabled) 1 else 0
                     homeSegmentNonce += 1L
                 }
                 WidgetUpdater.DEST_SCHEDULE -> {
@@ -365,6 +385,9 @@ fun MainAppScaffold(
     }
 
     val openMorphWithPrompt: (String) -> Unit = { prompt ->
+        if (!uiPrefs.isFeatureEnabled(AppFeature.ASSISTANT)) {
+            appGraph.prefsStore.setFeatureEnabled(AppFeature.ASSISTANT, true)
+        }
         appGraph.agentEngine.consumePendingReminder()
         initialChatPrompt = prompt
         promptNonce += 1L
@@ -378,10 +401,12 @@ fun MainAppScaffold(
     }
 
     val openMorphPlain: () -> Unit = {
-        appGraph.agentEngine.consumePendingReminder()
-        initialChatPrompt = null
-        autoSendInitial = false
-        assistantOpen = true
+        if (assistantEnabled) {
+            appGraph.agentEngine.consumePendingReminder()
+            initialChatPrompt = null
+            autoSendInitial = false
+            assistantOpen = true
+        }
     }
 
     val allPlugins by appGraph.pluginRegistry.pluginsFlow.collectAsStateWithLifecycle()
@@ -399,7 +424,7 @@ fun MainAppScaffold(
     } else {
         OrbAvoidMode.SMART_DOCK_BUDDY
     }
-    val reserveTopOrbSpace = uiPrefs.orbTopSafeMode && !assistantOpen
+    val reserveTopOrbSpace = assistantEnabled && uiPrefs.orbTopSafeMode && !assistantOpen
     val tabReserveTopOrbSpace = reserveTopOrbSpace && uiPrefs.dockLayout != DockLayoutMode.RIGHT_VERTICAL
     val leftDockInset by animateDpAsState(
         targetValue = if (activeSubpage == null && uiPrefs.dockLayout == DockLayoutMode.LEFT_VERTICAL) 58.dp else 0.dp,
@@ -565,12 +590,13 @@ fun MainAppScaffold(
             }
         }
 
-        // 悬浮胶囊三核 Dock（支持底部居中/底右/竖直靠右/竖直靠左；日常二次启动随幕布透出渐入）
+        // 悬浮胶囊 Dock（支持按需隐藏雷达页与四向单手停靠）
         FloatingDockOverlay(
             visible = activeSubpage == null && !assistantOpen && !showOnboardingTutorial && (!showIntroSplash || dailyIntroActive),
             selectedTab = selectedTab,
             dockLayout = uiPrefs.dockLayout,
-            reserveCenterBuddySlot = !uiPrefs.orbTopSafeMode,
+            reserveCenterBuddySlot = assistantEnabled && !uiPrefs.orbTopSafeMode,
+            visibleTabs = visibleDockTabs,
             onSelectTab = { tab ->
                 activeSubpage = null
                 selectedTab = tab
@@ -587,36 +613,38 @@ fun MainAppScaffold(
         )
 
         // 从伴侣球唤起的顶部 3/4 悬浮AI窗口（置于小球底层，飞行期间小球始终在其之上平滑归位左上角）
-        MorphAssistantWindow(
-            appGraph = appGraph,
-            visible = assistantOpen,
-            initialPrompt = initialChatPrompt,
-            promptNonce = promptNonce,
-            autoSendInitial = autoSendInitial,
-            orbCenterInWindow = orbCenterInWindow,
-            orbVisualSizePx = orbVisualSizePx,
-            containerSize = containerSize,
-            enabledPluginCount = enabledPluginCount,
-            totalPluginCount = allPlugins.size,
-            predictiveBackProgress = if (assistantOpen) effectiveBackProgress else 0f,
-            predictiveSwipeFromRight = backSwipeFromRight,
-            predictiveTouchDeltaY = backTouchDeltaY,
-            onOrbSlotCenterInWindow = { slot -> orbSlotCenterInWindow = slot },
-            onDismiss = { assistantOpen = false },
-            onOpenPluginHub = {
-                assistantOpen = false
-                selectedTab = DockTab.MINE
-                activeSubpage = MineSubpage.PLUGINS
-            },
-            onOpenLlmSettings = {
-                assistantOpen = false
-                selectedTab = DockTab.MINE
-                activeSubpage = MineSubpage.LLM
-            },
-        )
+        if (assistantEnabled) {
+            MorphAssistantWindow(
+                appGraph = appGraph,
+                visible = assistantOpen,
+                initialPrompt = initialChatPrompt,
+                promptNonce = promptNonce,
+                autoSendInitial = autoSendInitial,
+                orbCenterInWindow = orbCenterInWindow,
+                orbVisualSizePx = orbVisualSizePx,
+                containerSize = containerSize,
+                enabledPluginCount = enabledPluginCount,
+                totalPluginCount = allPlugins.size,
+                predictiveBackProgress = if (assistantOpen) effectiveBackProgress else 0f,
+                predictiveSwipeFromRight = backSwipeFromRight,
+                predictiveTouchDeltaY = backTouchDeltaY,
+                onOrbSlotCenterInWindow = { slot -> orbSlotCenterInWindow = slot },
+                onDismiss = { assistantOpen = false },
+                onOpenPluginHub = {
+                    assistantOpen = false
+                    selectedTab = DockTab.MINE
+                    activeSubpage = MineSubpage.PLUGINS
+                },
+                onOpenLlmSettings = {
+                    assistantOpen = false
+                    selectedTab = DockTab.MINE
+                    activeSubpage = MineSubpage.LLM
+                },
+            )
+        }
 
         // 「智友」伴侣球：绘制于对话浮窗之上，打开时保持 Rive 动画飞入左上角头像槽位
-        val mountAssistantBall = !showOnboardingTutorial && (!showIntroSplash || dailyIntroActive)
+        val mountAssistantBall = assistantEnabled && !showOnboardingTutorial && (!showIntroSplash || dailyIntroActive)
         if (mountAssistantBall) {
             AssistantBallOverlay(
                 appGraph = appGraph,
@@ -650,7 +678,11 @@ fun MainAppScaffold(
             OnboardingTutorialOverlay(
                 currentStep = onboardingStep,
                 currentDockLayout = uiPrefs.dockLayout,
-                onStepChange = { step -> onboardingStep = step.coerceIn(0, 2) },
+                disabledFeatures = uiPrefs.disabledFeatures,
+                onToggleFeature = { feature, enabled ->
+                    appGraph.prefsStore.setFeatureEnabled(feature, enabled)
+                },
+                onStepChange = { step -> onboardingStep = step.coerceIn(0, ONBOARDING_STEP_COUNT - 1) },
                 onSelectDockLayout = { mode -> appGraph.prefsStore.setDockLayout(mode) },
                 onFinish = { finishOnboarding(false) },
                 onFinishAndLoginCas = { finishOnboarding(true) },

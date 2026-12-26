@@ -9,9 +9,14 @@ import com.zzu.zhizai.core.plugin.CampusPlugin
 import com.zzu.zhizai.core.plugin.PluginRegistry
 import com.zzu.zhizai.core.plugin.PluginResult
 import com.zzu.zhizai.data.model.UserProfile
+import com.zzu.zhizai.data.prefs.AppFeature
+import com.zzu.zhizai.data.prefs.UiPrefs
 import com.zzu.zhizai.ui.assistant.BallMood
 import com.zzu.zhizai.ui.assistant.OrbAvoidMode
 import com.zzu.zhizai.ui.components.DockLayoutMode
+import com.zzu.zhizai.ui.components.DockTab
+import com.zzu.zhizai.ui.components.resolveVisibleDockTabs
+import com.zzu.zhizai.ui.screens.resolveVisibleHomeSegments
 import com.zzu.zhizai.ui.assistant.clampedDragOffset
 import com.zzu.zhizai.ui.assistant.computeBallBottomGap
 import com.zzu.zhizai.ui.assistant.computeBallScale
@@ -22,6 +27,7 @@ import com.zzu.zhizai.ui.assistant.cubicEaseInOut
 import com.zzu.zhizai.ui.assistant.resolveTapMood
 import com.zzu.zhizai.ui.assistant.sampleSwayOffsetRatio
 import com.zzu.zhizai.ui.assistant.snapHorizontalEdgeOffset
+import com.zzu.zhizai.ui.onboarding.ONBOARDING_STEP_COUNT
 import com.zzu.zhizai.ui.onboarding.computeDailySplashTransition
 import com.zzu.zhizai.ui.onboarding.computeSplashChoreography
 import kotlinx.coroutines.runBlocking
@@ -467,5 +473,26 @@ class AssistantBallAndAgentStateTest {
 
         client.updateConfig("https://api.deepseek.com/v1", "   ", "deepseek-chat")
         assertFalse(client.isConfiguredFlow.value)
+    }
+
+    @Test
+    fun `feature toggles control dock tabs home segments and UiPrefs helpers`() {
+        assertEquals(listOf(DockTab.TODAY, DockTab.RADAR, DockTab.MINE), resolveVisibleDockTabs(radarEnabled = true))
+        assertEquals(listOf(DockTab.TODAY, DockTab.MINE), resolveVisibleDockTabs(radarEnabled = false))
+
+        assertEquals(listOf(0, 1, 2), resolveVisibleHomeSegments(todoEnabled = true))
+        assertEquals(listOf(0, 2), resolveVisibleHomeSegments(todoEnabled = false))
+
+        val defaultPrefs = UiPrefs()
+        assertTrue(AppFeature.entries.all { defaultPrefs.isFeatureEnabled(it) })
+
+        val trimmedPrefs = defaultPrefs.copy(
+            disabledFeatures = setOf(AppFeature.RADAR.key, AppFeature.DIDA_SYNC.key),
+        )
+        assertFalse(trimmedPrefs.isFeatureEnabled(AppFeature.RADAR))
+        assertFalse(trimmedPrefs.isFeatureEnabled(AppFeature.DIDA_SYNC))
+        assertTrue(trimmedPrefs.isFeatureEnabled(AppFeature.ASSISTANT))
+        assertTrue(trimmedPrefs.isFeatureEnabled(AppFeature.TODO))
+        assertEquals(4, ONBOARDING_STEP_COUNT)
     }
 }

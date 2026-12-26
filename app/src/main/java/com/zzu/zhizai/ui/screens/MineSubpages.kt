@@ -53,7 +53,9 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -100,6 +102,7 @@ import com.zzu.zhizai.core.agent.LlmProviderCatalog
 import com.zzu.zhizai.core.plugin.CampusPlugin
 import com.zzu.zhizai.core.plugin.CustomPluginSpec
 import com.zzu.zhizai.core.plugin.PluginCreatorPlugin
+import com.zzu.zhizai.data.prefs.AppFeature
 import com.zzu.zhizai.ui.components.DockLayoutMode
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
@@ -107,6 +110,7 @@ import kotlinx.serialization.json.Json
 
 /** 「我的」二级详情页路由枚举 */
 enum class MineSubpage(val title: String, val subtitle: String) {
+    FEATURES("功能模块开关", "按需开启或隐藏资讯雷达、待办、闹钟、电费与智友"),
     PLUGINS("智友插件中心", "端侧 Function Calling 工具开关与即时试用"),
     LLM("大模型 API 引擎", "端侧直连云端兼容端点与连通性校验"),
     PROFILE("作息、画像与宿舍", "起床通勤参数、推荐画像标签与宿舍电表绑定"),
@@ -170,6 +174,7 @@ fun MineSubpageHost(
         HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.65f))
 
         when (subpage) {
+            MineSubpage.FEATURES -> FeatureTogglesSubpage(appGraph = appGraph)
             MineSubpage.PLUGINS -> PluginHubSubpage(
                 appGraph = appGraph,
                 onTryPlugin = onTryPlugin,
@@ -183,6 +188,161 @@ fun MineSubpageHost(
             )
         }
     }
+}
+
+@Composable
+private fun FeatureTogglesSubpage(appGraph: AppGraph) {
+    val scheme = MaterialTheme.colorScheme
+    val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
+    val features = AppFeature.entries
+    val enabledCount = features.count { uiPrefs.isFeatureEnabled(it) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.primaryContainer.copy(alpha = 0.72f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = scheme.surface.copy(alpha = 0.9f),
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "已开启 $enabledCount / ${features.size} 个功能模块",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onPrimaryContainer,
+                        )
+                        Text(
+                            text = "不常用的模块可随时隐藏，让界面保持简洁清爽。",
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = scheme.onPrimaryContainer.copy(alpha = 0.82f),
+                        )
+                    }
+                    if (enabledCount < features.size) {
+                        TextButton(onClick = { appGraph.prefsStore.resetAllFeaturesEnabled() }) {
+                            Text("恢复全部", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        items(features, key = { it.key }) { feature ->
+            val enabled = uiPrefs.isFeatureEnabled(feature)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = if (enabled) scheme.surface else scheme.surfaceVariant.copy(alpha = 0.42f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { appGraph.prefsStore.setFeatureEnabled(feature, !enabled) },
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (enabled) scheme.secondaryContainer else scheme.surfaceVariant,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = iconForFeature(feature),
+                                contentDescription = null,
+                                tint = if (enabled) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = feature.title,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (enabled) scheme.onSurface else scheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = feature.subtitle,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = { checked -> appGraph.prefsStore.setFeatureEnabled(feature, checked) },
+                    )
+                }
+            }
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "只隐藏入口，不删数据",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                    )
+                    Text(
+                        text = "关闭某个模块仅隐藏对应界面入口并暂停关联的 AI 工具插件；已保存的课表、待办、账号与配置都会完整保留，随时可重新打开。",
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        item {
+            Spacer(
+                modifier = Modifier
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .height(88.dp),
+            )
+        }
+    }
+}
+
+private fun iconForFeature(feature: AppFeature): ImageVector = when (feature) {
+    AppFeature.RADAR -> Icons.Rounded.Radar
+    AppFeature.ASSISTANT -> Icons.Rounded.SmartToy
+    AppFeature.TODO -> Icons.Rounded.TaskAlt
+    AppFeature.ALARM -> Icons.Rounded.Alarm
+    AppFeature.DORM_ENERGY -> Icons.Rounded.Bolt
+    AppFeature.EMPTY_ROOM -> Icons.Rounded.MeetingRoom
+    AppFeature.DIDA_SYNC -> Icons.Rounded.Sync
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1619,7 +1779,7 @@ private fun AppearanceSubpage(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "重温一次开屏动画与 3 步使用引导，随时调整单手导航位置。",
+                                text = "重温一次开屏动画与 4 步使用引导，随时调整单手导航与功能模块。",
                                 fontSize = 11.5.sp,
                                 lineHeight = 16.sp,
                                 color = scheme.onSurfaceVariant,

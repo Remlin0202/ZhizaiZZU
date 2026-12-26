@@ -11,6 +11,54 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+enum class AppFeature(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val linkedPluginId: String? = null,
+) {
+    RADAR(
+        key = "radar",
+        title = "官网资讯雷达",
+        subtitle = "在导航栏展示「雷达」页，抓取并按画像推荐郑大官网与学工网通知",
+        linkedPluginId = "campus_radar",
+    ),
+    ASSISTANT(
+        key = "assistant",
+        title = "AI 伴侣「智友」",
+        subtitle = "展示悬浮伴侣球与 3/4 悬浮对话窗，支持自然语言问答与工具调用",
+    ),
+    TODO(
+        key = "todo",
+        title = "智能待办与截图导入",
+        subtitle = "在「今日」展示待办分栏、时间轴待办清单及微信/QQ 截图转待办",
+        linkedPluginId = "manage_todo",
+    ),
+    ALARM(
+        key = "alarm",
+        title = "课表自适应闹钟",
+        subtitle = "在「今日」顶部卡片展示明早起床时间建议与动态闹钟快捷开关",
+        linkedPluginId = "set_adaptive_alarm",
+    ),
+    DORM_ENERGY(
+        key = "dorm_energy",
+        title = "宿舍电费与校园卡",
+        subtitle = "在「我的」顶部展示照明/空调余电与校园卡余额 Bento 卡片",
+        linkedPluginId = "query_dorm_electricity",
+    ),
+    EMPTY_ROOM(
+        key = "empty_room",
+        title = "空教室快捷入口",
+        subtitle = "在课程卡片与「我的」卡片提供一键查附近自习空教室按钮",
+        linkedPluginId = "query_empty_classrooms",
+    ),
+    DIDA_SYNC(
+        key = "dida_sync",
+        title = "滴答清单同步入口",
+        subtitle = "在待办顶栏与「我的」菜单展示滴答清单登录及双向同步入口",
+    ),
+}
+
 data class UiPrefs(
     val dynamicColorEnabled: Boolean = true,
     val dockLayout: DockLayoutMode = DockLayoutMode.BOTTOM_CENTER,
@@ -20,7 +68,10 @@ data class UiPrefs(
     val onboardingCompleted: Boolean = false,
     val newsSortMode: NewsSortMode = NewsSortMode.MATCH_SCORE,
     val predictiveBackEnabled: Boolean = true,
-)
+    val disabledFeatures: Set<String> = emptySet(),
+) {
+    fun isFeatureEnabled(feature: AppFeature): Boolean = feature.key !in disabledFeatures
+}
 
 /**
  * 非敏感应用设置与校园元数据持久化（SharedPreferences: zhizai_prefs）。
@@ -90,6 +141,29 @@ class AppPrefsStore(context: Context) {
         _uiPrefsFlow.value = _uiPrefsFlow.value.copy(predictiveBackEnabled = enabled)
     }
 
+    fun setFeatureEnabled(feature: AppFeature, enabled: Boolean) {
+        val next = _uiPrefsFlow.value.disabledFeatures.toMutableSet()
+        if (enabled) next.remove(feature.key) else next.add(feature.key)
+        val immutable = next.toSet()
+        prefs.edit().putStringSet(KEY_UI_DISABLED_FEATURES, immutable).apply()
+        _uiPrefsFlow.value = _uiPrefsFlow.value.copy(disabledFeatures = immutable)
+        feature.linkedPluginId?.let { pluginId ->
+            setPluginEnabled(pluginId, enabled)
+        }
+    }
+
+    fun resetAllFeaturesEnabled() {
+        prefs.edit().putStringSet(KEY_UI_DISABLED_FEATURES, emptySet()).apply()
+        val nextDisabledPlugins = _uiPrefsFlow.value.disabledPluginIds.toMutableSet()
+        AppFeature.entries.mapNotNull { it.linkedPluginId }.forEach { nextDisabledPlugins.remove(it) }
+        val immutablePlugins = nextDisabledPlugins.toSet()
+        prefs.edit().putStringSet(KEY_UI_DISABLED_PLUGINS, immutablePlugins).apply()
+        _uiPrefsFlow.value = _uiPrefsFlow.value.copy(
+            disabledFeatures = emptySet(),
+            disabledPluginIds = immutablePlugins,
+        )
+    }
+
     private fun loadUiPrefs(): UiPrefs {
         val savedLayoutName = prefs.getString(KEY_UI_DOCK_LAYOUT, null)
         val legacyRight = prefs.getBoolean(KEY_UI_DOCK_RIGHT, false)
@@ -108,6 +182,7 @@ class AppPrefsStore(context: Context) {
             onboardingCompleted = prefs.getBoolean(KEY_UI_ONBOARDING_COMPLETED, false),
             newsSortMode = newsSortMode,
             predictiveBackEnabled = prefs.getBoolean(KEY_UI_PREDICTIVE_BACK, true),
+            disabledFeatures = prefs.getStringSet(KEY_UI_DISABLED_FEATURES, emptySet()).orEmpty().toSet(),
         )
     }
 
@@ -343,6 +418,7 @@ class AppPrefsStore(context: Context) {
         private const val KEY_UI_ONBOARDING_COMPLETED = "ui_onboarding_completed"
         private const val KEY_UI_NEWS_SORT = "ui_news_sort"
         private const val KEY_UI_PREDICTIVE_BACK = "ui_predictive_back"
+        private const val KEY_UI_DISABLED_FEATURES = "ui_disabled_features"
         private const val KEY_DIDA_HOST = "dida_host"
         private const val KEY_DIDA_CLIENT_ID = "dida_client_id"
         private const val KEY_DIDA_REDIRECT_URI = "dida_redirect_uri"

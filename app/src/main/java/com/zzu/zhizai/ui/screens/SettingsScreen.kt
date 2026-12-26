@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zzu.zhizai.core.AppGraph
 import com.zzu.zhizai.core.agent.LlmProviderCatalog
+import com.zzu.zhizai.data.prefs.AppFeature
 import com.zzu.zhizai.domain.EnergyStats
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -101,6 +103,14 @@ fun SettingsScreen(
 
     val allPlugins by appGraph.pluginRegistry.pluginsFlow.collectAsStateWithLifecycle()
     val enabledPluginCount = allPlugins.count { it.id !in uiPrefs.disabledPluginIds }
+
+    val dormEnergyEnabled = uiPrefs.isFeatureEnabled(AppFeature.DORM_ENERGY)
+    val emptyRoomEnabled = uiPrefs.isFeatureEnabled(AppFeature.EMPTY_ROOM)
+    val assistantEnabled = uiPrefs.isFeatureEnabled(AppFeature.ASSISTANT)
+    val todoEnabled = uiPrefs.isFeatureEnabled(AppFeature.TODO)
+    val didaEnabled = uiPrefs.isFeatureEnabled(AppFeature.DIDA_SYNC)
+    val canQuickQueryEmptyRoom = emptyRoomEnabled && assistantEnabled
+    val enabledFeatureCount = AppFeature.entries.count { uiPrefs.isFeatureEnabled(it) }
 
     val reserveEndDp by animateDpAsState(
         targetValue = if (reserveTopOrbSpace) 76.dp else 0.dp,
@@ -196,174 +206,184 @@ fun SettingsScreen(
         }
 
         // 低频校园设施 Bento（宿舍电费 + 一卡通与空教室）
-        item {
-            val activeMeter = if (showAcMeter && !electricity.isSingleMeter) {
-                electricity.airConditioningMeter
-            } else {
-                electricity.lightingMeter
-            }
-            val isLowKwh = activeMeter.remainingKwh < EnergyStats.LOW_KWH
+        if (dormEnergyEnabled) {
+            item {
+                val activeMeter = if (showAcMeter && !electricity.isSingleMeter) {
+                    electricity.airConditioningMeter
+                } else {
+                    electricity.lightingMeter
+                }
+                val isLowKwh = activeMeter.remainingKwh < EnergyStats.LOW_KWH
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (isLowKwh) scheme.errorContainer.copy(alpha = 0.45f) else scheme.surface,
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable { showRoomPicker = true },
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (isLowKwh) scheme.errorContainer.copy(alpha = 0.45f) else scheme.surface,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable { showRoomPicker = true },
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Rounded.Bolt,
-                                    contentDescription = null,
-                                    tint = if (isLowKwh) scheme.error else scheme.primary,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "${activeMeter.meterType}电费",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = scheme.onSurfaceVariant,
-                                )
-                            }
-                            if (!electricity.isSingleMeter) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = scheme.surfaceVariant,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable { showAcMeter = !showAcMeter },
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Rounded.Bolt,
+                                        contentDescription = null,
+                                        tint = if (isLowKwh) scheme.error else scheme.primary,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "${activeMeter.meterType}电费",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (!electricity.isSingleMeter) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = scheme.surfaceVariant,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable { showAcMeter = !showAcMeter },
                                     ) {
-                                        Icon(
-                                            Icons.Rounded.SwapHoriz,
-                                            contentDescription = "切换照明或空调电表",
-                                            tint = scheme.onSurfaceVariant,
-                                            modifier = Modifier.size(12.dp),
-                                        )
-                                        Spacer(Modifier.width(2.dp))
-                                        Text(
-                                            text = if (showAcMeter) "照明" else "空调",
-                                            fontSize = 10.sp,
-                                            color = scheme.onSurfaceVariant,
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.SwapHoriz,
+                                                contentDescription = "切换照明或空调电表",
+                                                tint = scheme.onSurfaceVariant,
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                            Spacer(Modifier.width(2.dp))
+                                            Text(
+                                                text = if (showAcMeter) "照明" else "空调",
+                                                fontSize = 10.sp,
+                                                color = scheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(8.dp))
 
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(
-                                text = String.format(Locale.getDefault(), "%.1f", activeMeter.remainingKwh),
-                                fontSize = 21.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isLowKwh) scheme.error else scheme.onSurface,
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                text = "度",
-                                fontSize = 11.5.sp,
-                                color = scheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 2.dp),
-                            )
-                        }
-
-                        Spacer(Modifier.height(4.dp))
-                        val roomLabel = "${electricity.buildingName} ${electricity.roomName}".trim().ifBlank { "点击绑定宿舍" }
-                        Text(
-                            text = if (isLowKwh) "$roomLabel · 偏低请充值" else "$roomLabel · 选房 ›",
-                            fontSize = 11.sp,
-                            color = if (isLowKwh) scheme.error else scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = scheme.surface,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable {
-                            onOpenAiPrompt("请帮我查询${profile.campus}当前时间段可用的安静空教室")
-                        },
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Rounded.AccountBalanceWallet,
-                                    contentDescription = null,
-                                    tint = scheme.secondary,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
+                            Row(verticalAlignment = Alignment.Bottom) {
                                 Text(
-                                    text = "一卡通",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    text = String.format(Locale.getDefault(), "%.1f", activeMeter.remainingKwh),
+                                    fontSize = 21.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isLowKwh) scheme.error else scheme.onSurface,
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    text = "度",
+                                    fontSize = 11.5.sp,
                                     color = scheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 2.dp),
                                 )
                             }
+
+                            Spacer(Modifier.height(4.dp))
+                            val roomLabel = "${electricity.buildingName} ${electricity.roomName}".trim().ifBlank { "点击绑定宿舍" }
                             Text(
-                                text = "查空教室 ›",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.primary,
+                                text = if (isLowKwh) "$roomLabel · 偏低请充值" else "$roomLabel · 选房 ›",
+                                fontSize = 11.sp,
+                                color = if (isLowKwh) scheme.error else scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
+                    }
 
-                        Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = scheme.surface,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(20.dp))
+                            .then(
+                                if (canQuickQueryEmptyRoom) {
+                                    Modifier.clickable {
+                                        onOpenAiPrompt("请帮我查询${profile.campus}当前时间段可用的安静空教室")
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Rounded.AccountBalanceWallet,
+                                        contentDescription = null,
+                                        tint = scheme.secondary,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "一卡通",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (canQuickQueryEmptyRoom) {
+                                    Text(
+                                        text = "查空教室 ›",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.primary,
+                                    )
+                                }
+                            }
 
-                        Text(
-                            text = electricity.cardBalanceYuan?.let {
-                                "¥${String.format(Locale.getDefault(), "%.2f", it)}"
-                            } ?: "待同步",
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = scheme.onSurface,
-                        )
+                            Spacer(Modifier.height(8.dp))
 
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "点此唤起智友查空教室",
-                            fontSize = 11.sp,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                            Text(
+                                text = electricity.cardBalanceYuan?.let {
+                                    "¥${String.format(Locale.getDefault(), "%.2f", it)}"
+                                } ?: "待同步",
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = scheme.onSurface,
+                            )
+
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = if (canQuickQueryEmptyRoom) "点此唤起智友查空教室" else "一卡通余额 · 已缓存本地",
+                                fontSize = 11.sp,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -377,6 +397,17 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column {
+                    MineMenuRow(
+                        icon = Icons.Rounded.Tune,
+                        title = MineSubpage.FEATURES.title,
+                        subtitle = MineSubpage.FEATURES.subtitle,
+                        trailingBadge = "$enabledFeatureCount/${AppFeature.entries.size} 已开",
+                        onClick = { onOpenSubpage(MineSubpage.FEATURES) },
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        color = scheme.outlineVariant.copy(alpha = 0.6f),
+                    )
                     MineMenuRow(
                         icon = Icons.Rounded.Extension,
                         title = MineSubpage.PLUGINS.title,
@@ -424,21 +455,23 @@ fun SettingsScreen(
                         modifier = Modifier.padding(horizontal = 14.dp),
                         color = scheme.outlineVariant.copy(alpha = 0.6f),
                     )
-                    MineMenuRow(
-                        icon = Icons.Rounded.Sync,
-                        title = "滴答清单待办同步",
-                        subtitle = "端侧直连官方 Open API v1，支持双向同步与完成联动",
-                        trailingBadge = if (didaStatus.connected) {
-                            didaStatus.targetProjectName.ifBlank { "已连接" }
-                        } else {
-                            "未绑定"
-                        },
-                        onClick = { showDidaDialog = true },
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        color = scheme.outlineVariant.copy(alpha = 0.6f),
-                    )
+                    if (todoEnabled && didaEnabled) {
+                        MineMenuRow(
+                            icon = Icons.Rounded.Sync,
+                            title = "滴答清单待办同步",
+                            subtitle = "端侧直连官方 Open API v1，支持双向同步与完成联动",
+                            trailingBadge = if (didaStatus.connected) {
+                                didaStatus.targetProjectName.ifBlank { "已连接" }
+                            } else {
+                                "未绑定"
+                            },
+                            onClick = { showDidaDialog = true },
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            color = scheme.outlineVariant.copy(alpha = 0.6f),
+                        )
+                    }
                     MineMenuRow(
                         icon = Icons.Rounded.Palette,
                         title = MineSubpage.APPEARANCE.title,

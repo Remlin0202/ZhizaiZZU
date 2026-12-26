@@ -79,11 +79,15 @@ import com.zzu.zhizai.data.model.Course
 import com.zzu.zhizai.data.model.TodoItem
 import com.zzu.zhizai.data.model.TodoSource
 import com.zzu.zhizai.data.model.UserProfile
+import com.zzu.zhizai.data.prefs.AppFeature
 import com.zzu.zhizai.data.prefs.UiPrefs
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+
+internal fun resolveVisibleHomeSegments(todoEnabled: Boolean): List<Int> =
+    if (todoEnabled) listOf(0, 1, 2) else listOf(0, 2)
 
 private data class CourseDisplayItem(
     val course: Course,
@@ -114,14 +118,27 @@ fun HomeScreen(
     val didaStatus by appGraph.didaSyncRepo.statusFlow.collectAsStateWithLifecycle()
     val allTodos by appGraph.todoDao.getAllTodosFlow().collectAsState(initial = emptyList())
 
+    val todoEnabled = uiPrefs.isFeatureEnabled(AppFeature.TODO)
+    val alarmEnabled = uiPrefs.isFeatureEnabled(AppFeature.ALARM)
+    val assistantEnabled = uiPrefs.isFeatureEnabled(AppFeature.ASSISTANT)
+    val emptyRoomEnabled = uiPrefs.isFeatureEnabled(AppFeature.EMPTY_ROOM)
+    val didaEnabled = uiPrefs.isFeatureEnabled(AppFeature.DIDA_SYNC)
+    val radarEnabled = uiPrefs.isFeatureEnabled(AppFeature.RADAR)
+
     val today = remember { LocalDate.now() }
     val tomorrow = remember { today.plusDays(1) }
     val realCurrentWeek = remember(today) { appGraph.courseRepo.currentTeachingWeek(today) }
 
     var activeSegment by remember { mutableIntStateOf(0) } // 0=时间轴, 1=待办, 2=周课表
+    LaunchedEffect(todoEnabled) {
+        if (!todoEnabled && activeSegment == 1) {
+            activeSegment = 0
+        }
+    }
     LaunchedEffect(segmentRequestNonce) {
         if (segmentRequestNonce > 0L && requestedSegment != null) {
-            activeSegment = requestedSegment.coerceIn(0, 2)
+            val target = requestedSegment.coerceIn(0, 2)
+            activeSegment = if (target == 1 && !todoEnabled) 0 else target
         }
     }
     var selectedCategory by remember { mutableStateOf("全部") }
@@ -282,6 +299,9 @@ fun HomeScreen(
                 uiPrefs = uiPrefs,
                 profile = profile,
                 recordedAlarmNote = appGraph.prefsStore.alarmSummaryText.orEmpty(),
+                showTodoCount = todoEnabled,
+                showAlarmSection = alarmEnabled,
+                showAskZhiyou = assistantEnabled,
                 onAskZhiyou = {
                     onNavigateToChat("请结合我今天的课程和未完成待办，梳理一下今天剩下的重点安排和明早几点起床最合适")
                 },
@@ -300,6 +320,7 @@ fun HomeScreen(
             TodaySegmentedBar(
                 activeIndex = activeSegment,
                 pendingCount = pendingTodos.size,
+                todoEnabled = todoEnabled,
                 onSelect = { activeSegment = it },
             )
         }
@@ -314,10 +335,16 @@ fun HomeScreen(
                 }
                 if (todayCourses.isEmpty()) {
                     item {
+                        val emptyHint = when {
+                            emptyRoomEnabled && assistantEnabled && radarEnabled -> "可找间安静自习室，或看近期通知公告"
+                            emptyRoomEnabled && assistantEnabled -> "可找间安静自习室，或按需安排学习计划"
+                            radarEnabled -> "可前往「雷达」查看近期通知公告"
+                            else -> "今天没有安排课程，好好休息或自由复习"
+                        }
                         EmptyTodayCard(
                             title = "今天全天没有正课",
-                            hint = "可找间安静自习室，或看近期通知公告",
-                            actionLabel = "找空自习室",
+                            hint = emptyHint,
+                            actionLabel = if (emptyRoomEnabled && assistantEnabled) "找空自习室" else null,
                             onAction = { onNavigateToChat("请帮我查一下${profile.campus}当前空余的安静自习教室") },
                         )
                     }
@@ -328,6 +355,7 @@ fun HomeScreen(
                             entry = entry,
                             isFinished = entry.endTime.isBefore(nowTime),
                             isOngoing = !nowTime.isBefore(entry.startTime) && nowTime.isBefore(entry.endTime),
+                            showEmptyRoomAction = emptyRoomEnabled && assistantEnabled,
                             onFindEmptyRoom = {
                                 val near = ScheduleText.tidyPlace(entry.course.location) ?: profile.campus
                                 onNavigateToChat("我刚在/要去「$near」上课，帮我查一间附近今天空余的自习教室")
@@ -336,76 +364,79 @@ fun HomeScreen(
                     }
                 }
 
-                item {
-                    Spacer(Modifier.height(4.dp))
-                    TodoQuickHeader(
-                        pendingCount = pendingTodos.size,
-                        isParsingPhoto = isParsingPhoto,
-                        didaConnected = didaStatus.connected,
-                        didaSyncing = didaStatus.isSyncing,
-                        onOpenDida = { showDidaDialog = true },
-                        onPickScreenshot = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                            )
-                        },
-                        onAddManual = ::openNewTodoDialog,
-                    )
-                }
-
-                if (pendingTodos.isEmpty()) {
+                if (todoEnabled) {
                     item {
-                        EmptyTodayCard(
-                            title = "手头待办已清零",
-                            hint = "支持微信/QQ群通知长图一键识图转待办",
-                            actionLabel = "截图识图添加",
-                            onAction = {
+                        Spacer(Modifier.height(4.dp))
+                        TodoQuickHeader(
+                            pendingCount = pendingTodos.size,
+                            isParsingPhoto = isParsingPhoto,
+                            showDidaButton = didaEnabled,
+                            didaConnected = didaStatus.connected,
+                            didaSyncing = didaStatus.isSyncing,
+                            onOpenDida = { showDidaDialog = true },
+                            onPickScreenshot = {
                                 photoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                                 )
                             },
+                            onAddManual = ::openNewTodoDialog,
                         )
                     }
-                } else {
-                    items(pendingTodos.take(6), key = { "tl_${it.id}" }) { item ->
-                        TodoRowCard(
-                            item = item,
-                            showDelete = false,
-                            onToggle = { checked ->
-                                scope.launch {
-                                    appGraph.didaSyncRepo.toggleComplete(item, checked)
-                                }
-                            },
-                            onDelete = {},
-                        )
-                    }
-                    if (pendingTodos.size > 6) {
+
+                    if (pendingTodos.isEmpty()) {
                         item {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = scheme.surfaceVariant.copy(alpha = 0.55f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { activeSegment = 1 },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
+                            EmptyTodayCard(
+                                title = "手头待办已清零",
+                                hint = "支持微信/QQ群通知长图一键识图转待办",
+                                actionLabel = "截图识图添加",
+                                onAction = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    )
+                                },
+                            )
+                        }
+                    } else {
+                        items(pendingTodos.take(6), key = { "tl_${it.id}" }) { item ->
+                            TodoRowCard(
+                                item = item,
+                                showDelete = false,
+                                onToggle = { checked ->
+                                    scope.launch {
+                                        appGraph.didaSyncRepo.toggleComplete(item, checked)
+                                    }
+                                },
+                                onDelete = {},
+                            )
+                        }
+                        if (pendingTodos.size > 6) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = scheme.surfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { activeSegment = 1 },
                                 ) {
-                                    Text(
-                                        text = "查看全部 ${pendingTodos.size} 项未完成待办",
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = scheme.primary,
-                                    )
-                                    Icon(
-                                        Icons.Rounded.ChevronRight,
-                                        contentDescription = null,
-                                        tint = scheme.primary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "查看全部 ${pendingTodos.size} 项未完成待办",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = scheme.primary,
+                                        )
+                                        Icon(
+                                            Icons.Rounded.ChevronRight,
+                                            contentDescription = null,
+                                            tint = scheme.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -419,6 +450,7 @@ fun HomeScreen(
                         TodoQuickHeader(
                             pendingCount = pendingTodos.size,
                             isParsingPhoto = isParsingPhoto,
+                            showDidaButton = didaEnabled,
                             didaConnected = didaStatus.connected,
                             didaSyncing = didaStatus.isSyncing,
                             onOpenDida = { showDidaDialog = true },
@@ -494,7 +526,7 @@ fun HomeScreen(
                         EmptyTodayCard(
                             title = "第${schedulePreviewWeek}周 ${ScheduleText.weekdayName(scheduleSelectedDay)} 暂无课程",
                             hint = "可以切换上方星期标签预览本周其他日期课程",
-                            actionLabel = "让智友总结本周课表",
+                            actionLabel = if (assistantEnabled) "让智友总结本周课表" else null,
                             onAction = {
                                 onNavigateToChat("帮我总结一下第${schedulePreviewWeek}周的课程分布和比较忙的几天")
                             },
@@ -506,6 +538,7 @@ fun HomeScreen(
                             entry = entry,
                             isFinished = false,
                             isOngoing = false,
+                            showEmptyRoomAction = emptyRoomEnabled && assistantEnabled,
                             onFindEmptyRoom = {
                                 onNavigateToChat("查一下第${schedulePreviewWeek}周${ScheduleText.weekdayName(scheduleSelectedDay)}${entry.course.getSectionText()}可用的空教室")
                             },
@@ -657,6 +690,9 @@ private fun TodayFocusHeroCard(
     uiPrefs: UiPrefs,
     profile: UserProfile,
     recordedAlarmNote: String,
+    showTodoCount: Boolean = true,
+    showAlarmSection: Boolean = true,
+    showAskZhiyou: Boolean = true,
     onAskZhiyou: () -> Unit,
     onToggleAlarm: (Boolean) -> Unit,
     onRecalculateAlarm: () -> Unit,
@@ -703,30 +739,32 @@ private fun TodayFocusHeroCard(
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.onPrimaryContainer.copy(alpha = 0.78f),
                 )
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = scheme.surface.copy(alpha = 0.92f),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(onClick = onAskZhiyou),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                if (showAskZhiyou) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = scheme.surface.copy(alpha = 0.92f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onAskZhiyou),
                     ) {
-                        Icon(
-                            Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = scheme.primary,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "问智友",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = scheme.primary,
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "问智友",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = scheme.primary,
+                            )
+                        }
                     }
                 }
             }
@@ -745,8 +783,9 @@ private fun TodayFocusHeroCard(
                 Spacer(Modifier.height(3.dp))
                 val loc = ScheduleText.tidyPlace(focus.course.location) ?: "校内教学楼"
                 val remainCount = todayCourses.count { it.startTime.isAfter(nowTime) }
+                val todoPart = if (showTodoCount) " · $pendingCount 项待办" else ""
                 Text(
-                    text = "${focus.startTime.format(fmt)}–${focus.endTime.format(fmt)} · $loc · 今日余 $remainCount 节 · $pendingCount 项待办",
+                    text = "${focus.startTime.format(fmt)}–${focus.endTime.format(fmt)} · $loc · 今日余 $remainCount 节$todoPart",
                     fontSize = 12.sp,
                     color = scheme.onPrimaryContainer.copy(alpha = 0.82f),
                     maxLines = 1,
@@ -757,14 +796,18 @@ private fun TodayFocusHeroCard(
                     "明早 ${it.startTime.format(fmt)} ${it.course.name}"
                 } ?: "明天暂无安排正课"
                 Text(
-                    text = "手头 $pendingCount 项待办待处理",
+                    text = if (showTodoCount) {
+                        "手头 $pendingCount 项待办待处理"
+                    } else {
+                        tomorrowFirst?.let { "明早 ${it.startTime.format(fmt)} ${it.course.name}" } ?: "今日日程已全部完成"
+                    },
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = scheme.onPrimaryContainer,
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    text = "今日课表已空 · $nextSummary",
+                    text = if (showTodoCount) "今日课表已空 · $nextSummary" else "今日课表已空",
                     fontSize = 12.sp,
                     color = scheme.onPrimaryContainer.copy(alpha = 0.82f),
                     maxLines = 1,
@@ -772,58 +815,60 @@ private fun TodayFocusHeroCard(
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
-            HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.55f))
-            Spacer(Modifier.height(10.dp))
+            if (showAlarmSection) {
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.55f))
+                Spacer(Modifier.height(10.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = scheme.surface.copy(alpha = 0.85f),
-                    modifier = Modifier.size(32.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Rounded.Alarm,
-                            contentDescription = null,
-                            tint = if (uiPrefs.adaptiveAlarmEnabled) scheme.primary else scheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp),
+                    Surface(
+                        shape = CircleShape,
+                        color = scheme.surface.copy(alpha = 0.85f),
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Alarm,
+                                contentDescription = null,
+                                tint = if (uiPrefs.adaptiveAlarmEnabled) scheme.primary else scheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(if (showAskZhiyou) Modifier.clickable(onClick = onRecalculateAlarm) else Modifier),
+                    ) {
+                        Text(
+                            text = "自适应闹钟",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onPrimaryContainer,
+                        )
+                        Text(
+                            text = alarmSubtitle,
+                            fontSize = 11.sp,
+                            color = scheme.onPrimaryContainer.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable(onClick = onRecalculateAlarm),
-                ) {
-                    Text(
-                        text = "自适应闹钟",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onPrimaryContainer,
-                    )
-                    Text(
-                        text = alarmSubtitle,
-                        fontSize = 11.sp,
-                        color = scheme.onPrimaryContainer.copy(alpha = 0.78f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Spacer(Modifier.width(6.dp))
+                    Switch(
+                        checked = uiPrefs.adaptiveAlarmEnabled,
+                        onCheckedChange = onToggleAlarm,
+                        modifier = Modifier.scale(0.84f),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = scheme.surface,
+                            checkedTrackColor = scheme.primary,
+                        ),
                     )
                 }
-                Spacer(Modifier.width(6.dp))
-                Switch(
-                    checked = uiPrefs.adaptiveAlarmEnabled,
-                    onCheckedChange = onToggleAlarm,
-                    modifier = Modifier.scale(0.84f),
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = scheme.surface,
-                        checkedTrackColor = scheme.primary,
-                    ),
-                )
             }
         }
     }
@@ -833,14 +878,11 @@ private fun TodayFocusHeroCard(
 private fun TodaySegmentedBar(
     activeIndex: Int,
     pendingCount: Int,
+    todoEnabled: Boolean = true,
     onSelect: (Int) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val labels = listOf(
-        "时间轴",
-        "待办 ($pendingCount)",
-        "周课表",
-    )
+    val visibleSegments = remember(todoEnabled) { resolveVisibleHomeSegments(todoEnabled) }
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = scheme.surfaceVariant.copy(alpha = 0.72f),
@@ -850,7 +892,12 @@ private fun TodaySegmentedBar(
             modifier = Modifier.padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            labels.forEachIndexed { idx, label ->
+            visibleSegments.forEach { idx ->
+                val label = when (idx) {
+                    0 -> "时间轴"
+                    1 -> "待办 ($pendingCount)"
+                    else -> "周课表"
+                }
                 val selected = activeIndex == idx
                 val bgColor by animateColorAsState(
                     targetValue = if (selected) scheme.surface else Color.Transparent,
@@ -921,6 +968,7 @@ private fun TodayCourseCard(
     entry: CourseDisplayItem,
     isFinished: Boolean,
     isOngoing: Boolean,
+    showEmptyRoomAction: Boolean = true,
     onFindEmptyRoom: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1000,7 +1048,7 @@ private fun TodayCourseCard(
                 }
             }
 
-            if (!isFinished) {
+            if (!isFinished && showEmptyRoomAction) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = scheme.secondaryContainer.copy(alpha = 0.72f),
@@ -1025,6 +1073,7 @@ private fun TodayCourseCard(
 private fun TodoQuickHeader(
     pendingCount: Int,
     isParsingPhoto: Boolean,
+    showDidaButton: Boolean = true,
     didaConnected: Boolean = false,
     didaSyncing: Boolean = false,
     onOpenDida: () -> Unit = {},
@@ -1046,27 +1095,29 @@ private fun TodoQuickHeader(
             color = scheme.onBackground,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = if (didaConnected) scheme.secondaryContainer else scheme.surfaceVariant,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(onClick = onOpenDida),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            if (showDidaButton) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (didaConnected) scheme.secondaryContainer else scheme.surfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onOpenDida),
                 ) {
-                    if (didaSyncing) {
-                        CircularProgressIndicator(modifier = Modifier.size(11.dp), strokeWidth = 1.6.dp)
-                        Spacer(Modifier.width(3.dp))
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (didaSyncing) {
+                            CircularProgressIndicator(modifier = Modifier.size(11.dp), strokeWidth = 1.6.dp)
+                            Spacer(Modifier.width(3.dp))
+                        }
+                        Text(
+                            text = if (didaConnected) "滴答✓" else "滴答",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (didaConnected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                        )
                     }
-                    Text(
-                        text = if (didaConnected) "滴答✓" else "滴答",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (didaConnected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                    )
                 }
             }
 
@@ -1254,8 +1305,8 @@ private fun WeekSelectorCard(
 private fun EmptyTodayCard(
     title: String,
     hint: String,
-    actionLabel: String,
-    onAction: () -> Unit,
+    actionLabel: String? = null,
+    onAction: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
@@ -1278,21 +1329,23 @@ private fun EmptyTodayCard(
                 Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
                 Text(hint, fontSize = 11.5.sp, color = scheme.onSurfaceVariant)
             }
-            Spacer(Modifier.width(8.dp))
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = scheme.primaryContainer,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(onClick = onAction),
-            ) {
-                Text(
-                    text = actionLabel,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                )
+            if (!actionLabel.isNullOrBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = scheme.primaryContainer,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onAction),
+                ) {
+                    Text(
+                        text = actionLabel,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
             }
         }
     }

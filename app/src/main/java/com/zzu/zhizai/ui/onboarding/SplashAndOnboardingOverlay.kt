@@ -47,12 +47,19 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.ImageSearch
+import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -61,6 +68,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -98,11 +106,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zzu.zhizai.data.prefs.AppFeature
 import com.zzu.zhizai.ui.assistant.ZhiyouMiniAvatar
 import com.zzu.zhizai.ui.components.DockLayoutMode
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.sin
+
+internal const val ONBOARDING_STEP_COUNT = 4
 
 internal data class SplashChoreography(
     val emblemScale: Float,
@@ -755,22 +766,25 @@ fun FirstLaunchSplashOverlay(
 }
 
 /**
- * 3 步交互式新手引导浮层：
+ * 4 步交互式新手引导浮层：
  * - 第 1 步：点击迷你「智友」伴侣球，现场体验原位 3/4 形变悬浮呼出与收回；
  * - 第 2 步：四向悬浮单手 Dock 现场直切并同步写入系统偏好（含实时微型真机布局预览）；
- * - 第 3 步：微信截图共享转待办、早八动态闹钟、零服务器隐私架构闭环，直通 CAS 登录或开始使用。
+ * - 第 3 步：按需定制 7 大功能模块开关（不想要的模块可直接隐藏入口，不删数据）；
+ * - 第 4 步：最新核心能力总览（截图与滴答同步、课表顺延与早八闹钟、DSH 创造模式、零服务器隐私）。
  */
 @Composable
 fun OnboardingTutorialOverlay(
     currentStep: Int,
     currentDockLayout: DockLayoutMode,
+    disabledFeatures: Set<String> = emptySet(),
+    onToggleFeature: (AppFeature, Boolean) -> Unit = { _, _ -> },
     onStepChange: (Int) -> Unit,
     onSelectDockLayout: (DockLayoutMode) -> Unit,
     onFinish: () -> Unit,
     onFinishAndLoginCas: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val step = currentStep.coerceIn(0, 2)
+    val step = currentStep.coerceIn(0, ONBOARDING_STEP_COUNT - 1)
 
     Box(
         modifier = Modifier
@@ -808,7 +822,7 @@ fun OnboardingTutorialOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f),
                 ) {
-                    repeat(3) { index ->
+                    repeat(ONBOARDING_STEP_COUNT) { index ->
                         val active = index == step
                         val pillWidth by animateDpAsState(
                             targetValue = if (active) 28.dp else 10.dp,
@@ -834,7 +848,7 @@ fun OnboardingTutorialOverlay(
                     }
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "${step + 1} / 3",
+                        text = "${step + 1} / $ONBOARDING_STEP_COUNT",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = scheme.onSurfaceVariant,
@@ -869,6 +883,10 @@ fun OnboardingTutorialOverlay(
                         selectedMode = currentDockLayout,
                         onSelectMode = onSelectDockLayout,
                     )
+                    2 -> OnboardingStepFeaturePicker(
+                        disabledFeatures = disabledFeatures,
+                        onToggleFeature = onToggleFeature,
+                    )
                     else -> OnboardingStepCampusLoop()
                 }
             }
@@ -880,7 +898,7 @@ fun OnboardingTutorialOverlay(
                     .fillMaxWidth()
                     .padding(top = 8.dp, bottom = 14.dp),
             ) {
-                if (step < 2) {
+                if (step < ONBOARDING_STEP_COUNT - 1) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -910,7 +928,11 @@ fun OnboardingTutorialOverlay(
                                 .height(50.dp),
                         ) {
                             Text(
-                                text = if (step == 0) "下一步 · 调一调导航栏" else "下一步 · 常用功能",
+                                text = when (step) {
+                                    0 -> "下一步 · 调一调导航栏"
+                                    1 -> "下一步 · 自选功能模块"
+                                    else -> "下一步 · 准备就绪"
+                                },
                                 fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -948,7 +970,7 @@ fun OnboardingTutorialOverlay(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             OutlinedButton(
-                                onClick = { onStepChange(1) },
+                                onClick = { onStepChange(step - 1) },
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.height(46.dp),
                                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -1020,7 +1042,7 @@ private fun OnboardingStepBuddyMorph() {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "看课表或刷通知时不用来回跳页面：轻点右下角「智友」就能弹出半屏问答窗，点窗外空白随时收起；后台查完也会闪烁提醒你。",
+            text = "看课表或刷通知时不用来回跳页面：轻点右下角「智友」即可弹出半屏问答窗（支持 Markdown 排版与创造模式自造插件），点窗外空白随时收起。",
             fontSize = 13.5.sp,
             lineHeight = 20.sp,
             color = scheme.onSurfaceVariant,
@@ -1563,6 +1585,116 @@ private fun DockLivePreviewMiniPhone(selectedMode: DockLayoutMode) {
 }
 
 @Composable
+private fun OnboardingStepFeaturePicker(
+    disabledFeatures: Set<String>,
+    onToggleFeature: (AppFeature, Boolean) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val features = AppFeature.entries
+    val enabledCount = features.count { it.key !in disabledFeatures }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Text(
+            text = "想要哪些功能？\n按需留用更清爽",
+            fontSize = 25.sp,
+            lineHeight = 32.sp,
+            fontWeight = FontWeight.Bold,
+            color = scheme.onBackground,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "不想要的模块现在就能关掉（如资讯雷达、滴答同步或闹钟），只隐藏入口不删数据，以后随时可在「我的 → 功能模块开关」里重新打开。",
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            color = scheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        Surface(
+            shape = CircleShape,
+            color = scheme.primaryContainer.copy(alpha = 0.72f),
+        ) {
+            Text(
+                text = "已开启 $enabledCount / ${features.size} 项模块",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onPrimaryContainer,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            features.forEach { feature ->
+                val enabled = feature.key !in disabledFeatures
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (enabled) scheme.surface else scheme.surfaceVariant.copy(alpha = 0.42f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onToggleFeature(feature, !enabled) },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = if (enabled) scheme.secondaryContainer else scheme.surfaceVariant,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = when (feature) {
+                                        AppFeature.RADAR -> Icons.Rounded.Radar
+                                        AppFeature.ASSISTANT -> Icons.Rounded.SmartToy
+                                        AppFeature.TODO -> Icons.Rounded.TaskAlt
+                                        AppFeature.ALARM -> Icons.Rounded.Alarm
+                                        AppFeature.DORM_ENERGY -> Icons.Rounded.Bolt
+                                        AppFeature.EMPTY_ROOM -> Icons.Rounded.MeetingRoom
+                                        AppFeature.DIDA_SYNC -> Icons.Rounded.Sync
+                                    },
+                                    contentDescription = null,
+                                    tint = if (enabled) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = feature.title,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (enabled) scheme.onSurface else scheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = feature.subtitle,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = enabled,
+                            onCheckedChange = { checked -> onToggleFeature(feature, checked) },
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
 private fun OnboardingStepCampusLoop() {
     val scheme = MaterialTheme.colorScheme
     Column(
@@ -1586,7 +1718,7 @@ private fun OnboardingStepCampusLoop() {
                     color = scheme.onBackground,
                 )
                 Text(
-                    text = "登录学校账号后，就能直接同步课表、电费和校园通知",
+                    text = "登录学校账号后，即可同步课表、电费与校园通知",
                     fontSize = 12.5.sp,
                     color = scheme.onSurfaceVariant,
                 )
@@ -1598,18 +1730,23 @@ private fun OnboardingStepCampusLoop() {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OnboardingFeatureCard(
                 icon = Icons.Rounded.ImageSearch,
-                title = "微信 / QQ 截图一键转待办",
-                desc = "群里发长图、@所有人通知不用手打，点系统分享选「智在郑大」，自动抽出时间地点记成待办。",
+                title = "截图转待办 · 滴答清单双向同步",
+                desc = "群通知长图分享给「智在郑大」即可自动提取截止时间记入待办；还可在待办顶栏或「我的」绑定滴答清单双向同步。",
             )
             OnboardingFeatureCard(
-                icon = Icons.Rounded.Alarm,
-                title = "跟着课表自动设早八闹钟",
-                desc = "看明天第一节几点上课、在哪个校区，自动帮你算好起床闹钟；没早课就能安心多睡。",
+                icon = Icons.Rounded.CalendarMonth,
+                title = "桌面课表小组件 · 自适应早八闹钟",
+                desc = "当天课程上完后小组件自动顺延显示明日安排；结合首课与通勤耗时智能算闹钟，无课日安心多睡。",
+            )
+            OnboardingFeatureCard(
+                icon = Icons.Rounded.AutoAwesome,
+                title = "DSH 创造模式 · AI 现场自造插件",
+                desc = "对话栏开启「创造模式」，用一句话描述需求即可现场生成绩点计算、倒计时、打卡本等可热插拔工具。",
             )
             OnboardingFeatureCard(
                 icon = Icons.Rounded.Security,
-                title = "隐私数据只存在自己手机里",
-                desc = "教务密码、课表和对话都只保存在手机本地，不经过任何第三方服务器。",
+                title = "纯端侧零服务器 · 隐私只留本机",
+                desc = "教务凭据、滴答口令与 API Key 均经 Keystore 硬件加密保存于本地，不经过任何自建中转服务器。",
             )
         }
     }

@@ -65,6 +65,9 @@ enum class DockTab(val title: String, val icon: ImageVector) {
     MINE("我的", Icons.Rounded.PersonOutline),
 }
 
+internal fun resolveVisibleDockTabs(radarEnabled: Boolean): List<DockTab> =
+    if (radarEnabled) DockTab.entries else listOf(DockTab.TODAY, DockTab.MINE)
+
 /** 悬浮 Dock 停靠与横竖屏布局模式 */
 enum class DockLayoutMode(
     val label: String,
@@ -116,6 +119,7 @@ fun FloatingDockOverlay(
     selectedTab: DockTab,
     dockLayout: DockLayoutMode,
     reserveCenterBuddySlot: Boolean,
+    visibleTabs: List<DockTab> = DockTab.entries,
     onSelectTab: (DockTab) -> Unit,
     onCycleDockLayout: () -> Unit = {},
     onDockWidthChanged: (Int) -> Unit,
@@ -200,7 +204,7 @@ fun FloatingDockOverlay(
                         horizontalArrangement = Arrangement.spacedBy(if (compactHorizontal) 2.dp else 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        DockTab.entries.forEach { tab ->
+                        visibleTabs.forEach { tab ->
                             DockTabPill(
                                 tab = tab,
                                 selected = selectedTab == tab,
@@ -231,6 +235,7 @@ fun FloatingDockOverlay(
             visible = visible && dockLayout == DockLayoutMode.RIGHT_VERTICAL,
             alignRight = true,
             selectedTab = selectedTab,
+            visibleTabs = visibleTabs,
             onSelectTab = onSelectTab,
             onCycleDockLayout = triggerCycle,
             modifier = Modifier.align(Alignment.BottomEnd),
@@ -241,6 +246,7 @@ fun FloatingDockOverlay(
             visible = visible && dockLayout == DockLayoutMode.LEFT_VERTICAL,
             alignRight = false,
             selectedTab = selectedTab,
+            visibleTabs = visibleTabs,
             onSelectTab = onSelectTab,
             onCycleDockLayout = triggerCycle,
             modifier = Modifier.align(Alignment.BottomStart),
@@ -253,6 +259,7 @@ private fun VerticalEdgeDockOverlay(
     visible: Boolean,
     alignRight: Boolean,
     selectedTab: DockTab,
+    visibleTabs: List<DockTab>,
     onSelectTab: (DockTab) -> Unit,
     onCycleDockLayout: () -> Unit,
     modifier: Modifier = Modifier,
@@ -282,7 +289,7 @@ private fun VerticalEdgeDockOverlay(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                DockTab.entries.forEach { tab ->
+                visibleTabs.forEach { tab ->
                     DockTabPill(
                         tab = tab,
                         selected = selectedTab == tab,
