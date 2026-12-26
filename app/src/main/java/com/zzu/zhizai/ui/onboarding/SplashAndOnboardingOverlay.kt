@@ -1282,12 +1282,10 @@ private fun OnboardingStepBuddyMorph() {
                             scaleY = 1f - 0.18f * morphFraction
                         },
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        shadowElevation = 6.dp,
-                        color = Color.Transparent,
+                    Box(
                         modifier = Modifier
                             .size(56.dp)
+                            .clip(CircleShape)
                             .semantics { contentDescription = "试试打开和收起智友" }
                             .clickable {
                                 demoExpanded = !demoExpanded
@@ -1570,10 +1568,7 @@ private fun DockLivePreviewMiniPhone(selectedMode: DockLayoutMode) {
                 }
             }
 
-            Surface(
-                shape = CircleShape,
-                color = Color.Transparent,
-                shadowElevation = 4.dp,
+            Box(
                 modifier = Modifier
                     .size(28.dp)
                     .align(orbAlign),

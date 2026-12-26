@@ -36,15 +36,15 @@ class NewsRepository(
     private val seedNews = listOf(
         CampusNews(
             id = "news_01",
-            title = "关于举办郑州大学首届AI智能体创新应用大赛的通知",
-            sourceDepartment = "学生工作网",
-            publishDate = "2026-10-16",
-            url = "https://www5.zzu.edu.cn/student/info/1003/13120.htm",
-            contentSnippet = "鼓励广大学生运用大模型和AI智能体技术解决真实问题，提升创新实践能力，发掘具有创新性、实用性和推广价值的智能体应用项目。",
-            matchScore = 98,
+            title = "关于开展2026年大学生创新创业训练计划项目申报的通知",
+            sourceDepartment = "教务处",
+            publishDate = "2026-11-18",
+            url = "https://www5.zzu.edu.cn/student/tzgg.htm",
+            contentSnippet = "面向全校本科生征集创新训练、创业训练与创业实践项目，支持跨学院组队申报并配备指导教师与过程结题评审。",
+            matchScore = 95,
             aiSummary = "演示数据：点击右上角刷新按钮即可实时抓取学生工作网与郑大官网最新公告。",
             isRecommended = true,
-            tag = "竞赛",
+            tag = "双创",
         ),
         CampusNews(
             id = "news_02",

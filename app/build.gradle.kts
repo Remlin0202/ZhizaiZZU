@@ -19,8 +19,8 @@ android {
         applicationId = "com.zzu.zhizai"
         minSdk = 31
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.1.0-beta9"
+        versionCode = 13
+        versionName = "1.1.0-beta10"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -769,25 +769,73 @@ internal fun DrawScope.drawCompanionOrb(
 }
 
 /**
- * 轻量同源“智友”头像，与实体 Rive 伴侣球保持完全一致，严格遵循壁纸 Material You 色板。
+ * 轻量同源“智友”头像，直接使用原版 `assistant_ball.riv` 资源并跟随壁纸 Material You 色板染色；
+ * 仅在 Rive 运行时不可用（如预览/JVM 测试）时回退至纯 Canvas 绘制。
  */
+@Suppress("DEPRECATION")
 @Composable
 fun ZhiyouMiniAvatar(
     size: Dp = 28.dp,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Canvas(
-        modifier = modifier
-            .size(size)
-            .clip(CircleShape),
-    ) {
-        drawCompanionOrb(
-            primaryColor = scheme.primary,
-            primaryContainerColor = scheme.primaryContainer,
-            orbRadius = this.size.minDimension * 0.45f,
-            showRimGlow = false,
-        )
+    if (RiveRuntime.ready) {
+        Box(
+            modifier = modifier
+                .size(size)
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { context ->
+                    RiveAnimationView(context).apply {
+                        isClickable = false
+                        isFocusable = false
+                        val loaded = runCatching {
+                            setRiveResource(
+                                resId = R.raw.assistant_ball,
+                                artboardName = ARTBOARD_NAME,
+                                animationName = IDLE_ANIM,
+                                stateMachineName = null,
+                                autoplay = true,
+                                fit = Fit.CONTAIN,
+                                alignment = RiveAlignment.CENTER,
+                            )
+                        }.onFailure { Log.w(TAG, "MiniAvatar 按名称加载 Artboard 失败，回退默认", it) }.isSuccess
+
+                        if (!loaded) {
+                            runCatching {
+                                setRiveResource(resId = R.raw.assistant_ball, autoplay = true)
+                            }.onFailure { Log.e(TAG, "MiniAvatar 加载 Rive 资源失败", it) }
+                        }
+                    }
+                },
+                onRelease = { view ->
+                    runCatching { view.stop() }
+                },
+            )
+            // 与主悬浮球一致的 Material You 染色：仅置换蓝球色相/饱和度，白色眼睛保持锐利纯白
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawCircle(
+                    color = scheme.primary,
+                    radius = this.size.minDimension * 0.45f,
+                    blendMode = BlendMode.Color,
+                )
+            }
+        }
+    } else {
+        Canvas(
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape),
+        ) {
+            drawCompanionOrb(
+                primaryColor = scheme.primary,
+                primaryContainerColor = scheme.primaryContainer,
+                orbRadius = this.size.minDimension * 0.45f,
+                showRimGlow = false,
+            )
+        }
     }
 }
 
