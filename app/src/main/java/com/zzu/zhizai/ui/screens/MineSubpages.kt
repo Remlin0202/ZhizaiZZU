@@ -104,6 +104,8 @@ import com.zzu.zhizai.core.plugin.CustomPluginSpec
 import com.zzu.zhizai.core.plugin.PluginCreatorPlugin
 import com.zzu.zhizai.data.prefs.AppFeature
 import com.zzu.zhizai.ui.components.DockLayoutMode
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -193,9 +195,13 @@ fun MineSubpageHost(
 @Composable
 private fun FeatureTogglesSubpage(appGraph: AppGraph) {
     val scheme = MaterialTheme.colorScheme
-    val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
-    val features = AppFeature.entries
-    val enabledCount = features.count { uiPrefs.isFeatureEnabled(it) }
+    val disabledFeatures by remember(appGraph) {
+        appGraph.prefsStore.uiPrefsFlow
+            .map { it.disabledFeatures }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = appGraph.prefsStore.uiPrefsFlow.value.disabledFeatures)
+    val features = remember { AppFeature.entries }
+    val enabledCount = features.count { it.key !in disabledFeatures }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -212,19 +218,18 @@ private fun FeatureTogglesSubpage(appGraph: AppGraph) {
                     modifier = Modifier.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = scheme.surface.copy(alpha = 0.9f),
-                        modifier = Modifier.size(38.dp),
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .background(scheme.surface.copy(alpha = 0.9f), CircleShape),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Rounded.Tune,
-                                contentDescription = null,
-                                tint = scheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                        Icon(
+                            Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -251,32 +256,32 @@ private fun FeatureTogglesSubpage(appGraph: AppGraph) {
         }
 
         items(features, key = { it.key }) { feature ->
-            val enabled = uiPrefs.isFeatureEnabled(feature)
+            val enabled = feature.key !in disabledFeatures
             Surface(
+                onClick = { appGraph.prefsStore.setFeatureEnabled(feature, !enabled) },
                 shape = RoundedCornerShape(18.dp),
                 color = if (enabled) scheme.surface else scheme.surfaceVariant.copy(alpha = 0.42f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable { appGraph.prefsStore.setFeatureEnabled(feature, !enabled) },
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (enabled) scheme.secondaryContainer else scheme.surfaceVariant,
-                        modifier = Modifier.size(36.dp),
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(
+                                color = if (enabled) scheme.secondaryContainer else scheme.surfaceVariant,
+                                shape = RoundedCornerShape(12.dp),
+                            ),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = iconForFeature(feature),
-                                contentDescription = null,
-                                tint = if (enabled) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
+                        Icon(
+                            imageVector = iconForFeature(feature),
+                            contentDescription = null,
+                            tint = if (enabled) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -1663,7 +1668,7 @@ private fun AppearanceSubpage(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
+        item(key = "visual_and_gestures") {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = scheme.surface,
@@ -1712,7 +1717,7 @@ private fun AppearanceSubpage(
             }
         }
 
-        item {
+        item(key = "orb_dock_position") {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = scheme.surface,
@@ -1742,7 +1747,7 @@ private fun AppearanceSubpage(
             }
         }
 
-        item {
+        item(key = "replay_onboarding") {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = scheme.surface,
@@ -1808,7 +1813,7 @@ private fun AppearanceSubpage(
             }
         }
 
-        item {
+        item(key = "privacy_card") {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = scheme.surfaceVariant.copy(alpha = 0.55f),
@@ -1883,12 +1888,10 @@ private fun AvoidPolicyOption(
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         color = if (selected) scheme.primaryContainer.copy(alpha = 0.65f) else scheme.surfaceVariant.copy(alpha = 0.45f),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {

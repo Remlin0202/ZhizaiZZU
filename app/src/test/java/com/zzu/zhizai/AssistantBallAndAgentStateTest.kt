@@ -142,6 +142,47 @@ class AssistantBallAndAgentStateTest {
     }
 
     @Test
+    fun `computeTouchXFallbackProgress handles left right backward and NaN drags`() {
+        // 右侧返回：span = 1440 * 0.45 = 648px，位移 324px => 0.5
+        assertEquals(
+            0.5f,
+            computeTouchXFallbackProgress(
+                touchX = 1076f,
+                anchorX = 1400f,
+                containerWidthPx = 1440,
+                swipeFromRight = true,
+            ),
+            0.001f,
+        )
+        // 左侧返回：位移 324px => 0.5
+        assertEquals(
+            0.5f,
+            computeTouchXFallbackProgress(
+                touchX = 364f,
+                anchorX = 40f,
+                containerWidthPx = 1440,
+                swipeFromRight = false,
+            ),
+            0.001f,
+        )
+        // 反向拖动归零
+        assertEquals(
+            0f,
+            computeTouchXFallbackProgress(
+                touchX = 1420f,
+                anchorX = 1400f,
+                containerWidthPx = 1440,
+                swipeFromRight = true,
+            ),
+            0.001f,
+        )
+        // NaN / null / 异常宽度归零
+        assertEquals(0f, computeTouchXFallbackProgress(Float.NaN, 1400f, 1440, true), 0.001f)
+        assertEquals(0f, computeTouchXFallbackProgress(1000f, null, 1440, true), 0.001f)
+        assertEquals(0f, computeTouchXFallbackProgress(1000f, 1400f, 0, true), 0.001f)
+    }
+
+    @Test
     fun `agent engine updates historyFlow and resets isThinking even without api key`() = runBlocking {
         val engine = AgentEngine(
             llmClient = LlmClient(baseUrl = "https://api.deepseek.com", apiKey = "", model = "deepseek-chat"),

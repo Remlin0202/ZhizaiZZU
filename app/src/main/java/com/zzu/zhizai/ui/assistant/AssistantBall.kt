@@ -49,6 +49,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -888,35 +890,12 @@ fun AssistantBallOverlay(
 
     val swayPhase = remember { Animatable(0f, Float.VectorConverter) }
 
-    val ambientTransition = rememberInfiniteTransition(label = "ballAmbient")
-    val ambientAngle by ambientTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 2f * PI.toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3_400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "ambientAngle",
-    )
-    val orbitAngle by ambientTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_300, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "orbitAngle",
-    )
-    val haloPulse by ambientTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "haloPulse",
-    )
-    val calmWeight by animateFloatAsState(
+    val runAmbient = (!inSubpage && !chatOpen && clampedExternalAlpha > 0.05f) || isThinking
+    val ambientStates = rememberOrbAmbientStates(active = runAmbient)
+    val ambientAngleState = ambientStates.ambientAngle
+    val orbitAngleState = ambientStates.orbitAngle
+    val haloPulseState = ambientStates.haloPulse
+    val calmWeightState = animateFloatAsState(
         targetValue = if (mood == BallMood.CLICK || mood == BallMood.LOOK_AROUND) 0.18f else 1f,
         animationSpec = tween(220),
         label = "calmWeight",
@@ -944,32 +923,32 @@ fun AssistantBallOverlay(
         inSubpage = inSubpage,
     )
 
-    val animatedEndMargin by animateDpAsState(
+    val animatedEndMarginState = animateDpAsState(
         targetValue = placement.endMargin,
         animationSpec = tween(280, easing = FastOutSlowInEasing),
         label = "orbEndMargin",
     )
-    val animatedBottomMargin by animateDpAsState(
+    val animatedBottomMarginState = animateDpAsState(
         targetValue = placement.bottomMargin,
         animationSpec = tween(280, easing = FastOutSlowInEasing),
         label = "orbBottomMargin",
     )
-    val animatedTopMargin by animateDpAsState(
+    val animatedTopMarginState = animateDpAsState(
         targetValue = placement.topMargin,
         animationSpec = tween(280, easing = FastOutSlowInEasing),
         label = "orbTopMargin",
     )
-    val animatedRetreatShiftX by animateDpAsState(
+    val animatedRetreatShiftXState = animateDpAsState(
         targetValue = placement.retreatShiftX,
         animationSpec = tween(280, easing = FastOutSlowInEasing),
         label = "orbRetreatX",
     )
-    val animatedRestingScale by animateFloatAsState(
+    val animatedRestingScaleState = animateFloatAsState(
         targetValue = placement.restingScale,
         animationSpec = tween(240, easing = FastOutSlowInEasing),
         label = "orbScale",
     )
-    val animatedRestingAlpha by animateFloatAsState(
+    val animatedRestingAlphaState = animateFloatAsState(
         targetValue = placement.restingAlpha,
         animationSpec = tween(190, easing = FastOutSlowInEasing),
         label = "orbAlpha",
@@ -986,7 +965,7 @@ fun AssistantBallOverlay(
             ),
         )
     }
-    val appearScale by animateFloatAsState(
+    val appearScaleState = animateFloatAsState(
         targetValue = if (appeared) 1f else 0f,
         animationSpec = tween(320, easing = FastOutSlowInEasing),
         label = "ballAppear",
@@ -1149,13 +1128,9 @@ fun AssistantBallOverlay(
     }
 
     val insetModifier = if (placement.dockAtTop) {
-        Modifier
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(top = animatedTopMargin, end = animatedEndMargin)
+        Modifier.windowInsetsPadding(WindowInsets.statusBars)
     } else {
-        Modifier
-            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-            .padding(end = animatedEndMargin, bottom = animatedBottomMargin)
+        Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -1164,9 +1139,15 @@ fun AssistantBallOverlay(
                 .align(if (placement.dockAtTop) Alignment.TopEnd else Alignment.BottomEnd)
                 .then(insetModifier)
                 .offset {
+                    val endPx = animatedEndMarginState.value.toPx()
+                    val yMarginPx = if (placement.dockAtTop) {
+                        animatedTopMarginState.value.toPx()
+                    } else {
+                        -animatedBottomMarginState.value.toPx()
+                    }
                     IntOffset(
-                        (dragOffset.value.x + animatedRetreatShiftX.toPx()).roundToInt(),
-                        dragOffset.value.y.roundToInt(),
+                        (dragOffset.value.x + animatedRetreatShiftXState.value.toPx() - endPx).roundToInt(),
+                        (dragOffset.value.y + yMarginPx).roundToInt(),
                     )
                 },
         ) {
@@ -1257,16 +1238,21 @@ fun AssistantBallOverlay(
                     }
                 }
                 .graphicsLayer {
+                    val isWobbleActive = !inSubpage && !chatOpen && clampedExternalAlpha > 0.05f
+                    val ambientAngle = if (isWobbleActive) ambientAngleState.value else 0f
+                    val calmWeight = if (isWobbleActive) calmWeightState.value else 0f
+                    val haloPulse = if (isWobbleActive || isThinking) haloPulseState.value else 0f
+                    val appearScale = appearScaleState.value
                     val f = flight.value.coerceIn(0f, 1f)
                     val floatDamp = 1f - f * 0.85f
                     val breathScale = 1f + (0.015f * sin(ambientAngle) * calmWeight +
                         (if (isThinking) 0.025f * haloPulse else 0f)) * floatDamp
                     val dockedScale = 32f / 84f
-                    val baseScale = lerp(animatedRestingScale, dockedScale, f)
+                    val baseScale = lerp(animatedRestingScaleState.value, dockedScale, f)
                     val finalScale = appearScale * baseScale * breathScale
                     scaleX = finalScale * lerp(pressSquishX.value, 1f, f)
                     scaleY = finalScale * lerp(pressSquishY.value, 1f, f)
-                    alpha = appearScale * lerp(animatedRestingAlpha, 1f, f) * clampedExternalAlpha
+                    alpha = appearScale * lerp(animatedRestingAlphaState.value, 1f, f) * clampedExternalAlpha
 
                     val targetCenter = if (latestChatSlotCenter != Offset.Zero) {
                         latestChatSlotCenter
@@ -1300,16 +1286,18 @@ fun AssistantBallOverlay(
                     transformOrigin = TransformOrigin(0.5f, 0.5f)
                 }
         ) {
-            // 与壁纸同源的 Material You 低饱和护盾光环 + 后台思考进度弧
-            MascotBackdropHalo(
-                isThinking = isThinking,
-                hasReminder = showReminderPill,
-                mood = mood,
-                haloPulse = haloPulse,
-                orbitAngle = orbitAngle,
-                rippleProgress = clickRipple.value,
-                modifier = Modifier.matchParentSize(),
-            )
+            // 与壁纸同源的 Material You 低饱和护盾光环 + 后台思考进度弧（隐藏时跳过绘制降低合成开销）
+            if (clampedExternalAlpha > 0.005f) {
+                MascotBackdropHalo(
+                    isThinking = isThinking,
+                    hasReminder = showReminderPill,
+                    mood = mood,
+                    haloPulseProvider = { haloPulseState.value },
+                    orbitAngleProvider = { orbitAngleState.value },
+                    rippleProgressProvider = { clickRipple.value },
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
 
             val dynamicOrbTint = MaterialTheme.colorScheme.primary
             if (RiveRuntime.ready) {
@@ -1359,6 +1347,11 @@ fun AssistantBallOverlay(
                             }
                             if (view.visibility != targetVis) {
                                 view.visibility = targetVis
+                                if (targetVis == android.view.View.INVISIBLE) {
+                                    runCatching { view.pause() }
+                                } else {
+                                    runCatching { view.play() }
+                                }
                             }
                             if (kotlin.math.abs(view.alpha - targetAlpha) > 0.005f) {
                                 view.alpha = targetAlpha
@@ -1367,12 +1360,14 @@ fun AssistantBallOverlay(
                         onRelease = { controller.release() },
                     )
                     // 跟随系统壁纸 Material You 低饱和取色：仅置换蓝球色相/饱和度，白色眼睛与手势保持高对比纯白
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawCircle(
-                            color = dynamicOrbTint,
-                            radius = size.minDimension * 0.45f,
-                            blendMode = BlendMode.Color,
-                        )
+                    if (clampedExternalAlpha > 0.005f) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawCircle(
+                                color = dynamicOrbTint,
+                                radius = size.minDimension * 0.45f,
+                                blendMode = BlendMode.Color,
+                            )
+                        }
                     }
                 }
             } else {
@@ -1473,9 +1468,9 @@ private fun MascotBackdropHalo(
     isThinking: Boolean,
     hasReminder: Boolean,
     mood: BallMood,
-    haloPulse: Float,
-    orbitAngle: Float,
-    rippleProgress: Float,
+    haloPulseProvider: () -> Float,
+    orbitAngleProvider: () -> Float,
+    rippleProgressProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1484,6 +1479,9 @@ private fun MascotBackdropHalo(
     val rimTint = remember(scheme.primary, scheme.primaryContainer) { lerp(scheme.primary, scheme.primaryContainer, 0.42f) }
 
     Canvas(modifier = modifier) {
+        val haloPulse = haloPulseProvider()
+        val orbitAngle = orbitAngleProvider()
+        val rippleProgress = rippleProgressProvider()
         val center = Offset(size.width / 2f, size.height / 2f)
         val radius = size.minDimension * 0.45f
         val thinkingBoost = if (isThinking) 1f else 0f
@@ -1566,6 +1564,58 @@ private fun MascotBackdropHalo(
                 style = Stroke(width = 2.2.dp.toPx()),
             )
         }
+    }
+}
+
+private class OrbAmbientStates(
+    val ambientAngle: State<Float>,
+    val orbitAngle: State<Float>,
+    val haloPulse: State<Float>,
+)
+
+private val ZeroFloatState: State<Float> = mutableFloatStateOf(0f)
+
+@Composable
+private fun rememberOrbAmbientStates(active: Boolean): OrbAmbientStates {
+    if (!active) {
+        return remember {
+            OrbAmbientStates(
+                ambientAngle = ZeroFloatState,
+                orbitAngle = ZeroFloatState,
+                haloPulse = ZeroFloatState,
+            )
+        }
+    }
+    val transition = rememberInfiniteTransition(label = "ballAmbient")
+    val ambientAngle = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 2f * PI.toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3_400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "ambientAngle",
+    )
+    val orbitAngle = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_300, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "orbitAngle",
+    )
+    val haloPulse = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "haloPulse",
+    )
+    return remember(ambientAngle, orbitAngle, haloPulse) {
+        OrbAmbientStates(ambientAngle, orbitAngle, haloPulse)
     }
 }
 

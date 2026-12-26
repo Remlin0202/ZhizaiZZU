@@ -7,6 +7,7 @@ import android.content.Intent
 import android.provider.AlarmClock
 import android.util.Log
 import android.widget.Toast
+import androidx.compose.runtime.Stable
 import com.zzu.zhizai.core.agent.AgentEngine
 import com.zzu.zhizai.core.agent.LlmClient
 import com.zzu.zhizai.core.agent.LlmProtocol
@@ -48,6 +49,7 @@ import java.util.concurrent.TimeUnit
 /**
  * 全局依赖容器 (轻量级显式依赖注入)
  */
+@Stable
 class AppGraph(private val context: Context) {
 
     val json: Json by lazy {

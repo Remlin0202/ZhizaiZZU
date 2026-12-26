@@ -2,6 +2,7 @@ package com.zzu.zhizai.data.prefs
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.Immutable
 import com.zzu.zhizai.core.agent.LlmProtocol
 import com.zzu.zhizai.core.agent.LlmProviderCatalog
 import com.zzu.zhizai.data.model.UserProfile
@@ -59,6 +60,7 @@ enum class AppFeature(
     ),
 }
 
+@Immutable
 data class UiPrefs(
     val dynamicColorEnabled: Boolean = true,
     val dockLayout: DockLayoutMode = DockLayoutMode.BOTTOM_CENTER,
@@ -142,23 +144,39 @@ class AppPrefsStore(context: Context) {
     }
 
     fun setFeatureEnabled(feature: AppFeature, enabled: Boolean) {
-        val next = _uiPrefsFlow.value.disabledFeatures.toMutableSet()
-        if (enabled) next.remove(feature.key) else next.add(feature.key)
-        val immutable = next.toSet()
-        prefs.edit().putStringSet(KEY_UI_DISABLED_FEATURES, immutable).apply()
-        _uiPrefsFlow.value = _uiPrefsFlow.value.copy(disabledFeatures = immutable)
-        feature.linkedPluginId?.let { pluginId ->
-            setPluginEnabled(pluginId, enabled)
+        val current = _uiPrefsFlow.value
+        val nextFeatures = current.disabledFeatures.toMutableSet()
+        if (enabled) nextFeatures.remove(feature.key) else nextFeatures.add(feature.key)
+        val immutableFeatures = nextFeatures.toSet()
+
+        val editor = prefs.edit().putStringSet(KEY_UI_DISABLED_FEATURES, immutableFeatures)
+        val linkedPluginId = feature.linkedPluginId
+        val nextUiPrefs = if (linkedPluginId != null) {
+            val nextPlugins = current.disabledPluginIds.toMutableSet()
+            if (enabled) nextPlugins.remove(linkedPluginId) else nextPlugins.add(linkedPluginId)
+            val immutablePlugins = nextPlugins.toSet()
+            editor.putStringSet(KEY_UI_DISABLED_PLUGINS, immutablePlugins)
+            current.copy(
+                disabledFeatures = immutableFeatures,
+                disabledPluginIds = immutablePlugins,
+            )
+        } else {
+            current.copy(disabledFeatures = immutableFeatures)
         }
+        editor.apply()
+        _uiPrefsFlow.value = nextUiPrefs
     }
 
     fun resetAllFeaturesEnabled() {
-        prefs.edit().putStringSet(KEY_UI_DISABLED_FEATURES, emptySet()).apply()
-        val nextDisabledPlugins = _uiPrefsFlow.value.disabledPluginIds.toMutableSet()
+        val current = _uiPrefsFlow.value
+        val nextDisabledPlugins = current.disabledPluginIds.toMutableSet()
         AppFeature.entries.mapNotNull { it.linkedPluginId }.forEach { nextDisabledPlugins.remove(it) }
         val immutablePlugins = nextDisabledPlugins.toSet()
-        prefs.edit().putStringSet(KEY_UI_DISABLED_PLUGINS, immutablePlugins).apply()
-        _uiPrefsFlow.value = _uiPrefsFlow.value.copy(
+        prefs.edit()
+            .putStringSet(KEY_UI_DISABLED_FEATURES, emptySet())
+            .putStringSet(KEY_UI_DISABLED_PLUGINS, immutablePlugins)
+            .apply()
+        _uiPrefsFlow.value = current.copy(
             disabledFeatures = emptySet(),
             disabledPluginIds = immutablePlugins,
         )

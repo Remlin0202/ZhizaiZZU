@@ -12,17 +12,21 @@ plugins {
 
 android {
     namespace = "com.zzu.zhizai"
-    // 适配 Android 16 预测性返回与 androidx.activity 1.11.0
+    // 适配 Android 16 预测性返回、androidx.activity 1.13.0 与 Navigation 3
     compileSdk = 36
 
     defaultConfig {
         applicationId = "com.zzu.zhizai"
         minSdk = 31
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.1.0-beta11"
+        versionCode = 20
+        versionName = "1.1.0-beta17"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    androidResources {
+        localeFilters += listOf("zh-rCN", "en")
     }
 
     val signingPropsFile = listOf(
@@ -51,7 +55,8 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -78,6 +83,7 @@ android {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.appcompat)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
@@ -87,27 +93,22 @@ dependencies {
     // WorkManager (后台静默雷达巡检与电量采样)
     implementation(libs.androidx.work.runtime.ktx)
 
-    // Jetpack Compose & Material 3
-    // 使用 enforcedPlatform：rive-android 的 POM 里 import 了 compose-bom 2025.11.01，
-    // 会以“约束”形式把项目 Compose 抬到 1.9.x（连带 core 1.17 要求 AGP 8.9+/SDK 36）。
-    // 强制平台可以让本项目既定的 BOM 版本优先，保持 AGP 8.7.3 与现有版本栈不变。
-    implementation(enforcedPlatform(libs.androidx.compose.bom))
+    // Jetpack Compose & Material 3 + Navigation 3
+    implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
-    implementation(libs.androidx.navigation.compose)
+    implementation(libs.androidx.navigation3.runtime)
+    implementation(libs.androidx.navigation3.ui)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     // Material You 配色生成
     implementation(libs.material.color.utilities)
 
     // Rive 矢量动画运行时（悬浮小球“灵犀”表情与思考动画）
-    // 说明：rive-android 11.x 的 POM 引入了 compose-bom 2025.11.01，会把整个项目的
-    // Compose / androidx.core 抬到 AGP 8.9+、compileSdk 36 的版本栈上。
-    // 本项目只用它的 View 版 RiveAnimationView（不碰 app.rive 的 Compose API），
-    // 因此排除这些传递依赖，沿用项目原有的 Compose 1.7 / core 1.13 版本组合。
+    // 本项目只用 View 版 RiveAnimationView，排除 Compose 传递依赖以保持 BOM 统一管理。
     implementation(libs.rive.android) {
         exclude(group = "androidx.compose.runtime")
         exclude(group = "androidx.compose.ui")
@@ -124,33 +125,13 @@ dependencies {
     implementation(libs.jsoup)
     implementation(libs.kotlinx.serialization.json)
 
-    // 本地数据库与安全存储 (Room + DataStore + Keystore EncryptedSharedPreferences)
+    // 本地数据库与安全存储 (Room + Keystore EncryptedSharedPreferences)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
-    implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.security.crypto)
 
     // 单元测试
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
-}
-
-/**
- * rive-android 11.x 直接依赖 androidx.core 1.17.0 / lifecycle 2.9.4，
- * 这两个版本要求 AGP 8.9.1+ 与 compileSdk 36。本项目只用到它的 View 版动画视图，
- * 用不到这些新 API，这里把 core 与 lifecycle 压回项目既有版本，保持构建工具链不变。
- */
-configurations.configureEach {
-    resolutionStrategy {
-        force(
-            "androidx.core:core:1.13.1",
-            "androidx.core:core-ktx:1.13.1",
-        )
-        eachDependency {
-            if (requested.group == "androidx.lifecycle") {
-                useVersion("2.8.7")
-            }
-        }
-    }
 }

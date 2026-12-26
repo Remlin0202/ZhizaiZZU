@@ -1,26 +1,28 @@
 package com.zzu.zhizai
 
 import android.content.Intent
-import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
-import android.util.Log
-import com.zzu.zhizai.widget.WidgetUpdater
 import android.widget.Toast
 import androidx.activity.BackEventCompat
-import androidx.activity.ComponentActivity
-import androidx.activity.OnBackPressedCallback
-import androidx.activity.SystemBarStyle
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,24 +30,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -53,6 +54,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.ui.NavDisplay
 import com.zzu.zhizai.core.AppGraph
 import com.zzu.zhizai.data.prefs.AppFeature
 import com.zzu.zhizai.ui.assistant.AssistantBallOverlay
@@ -73,6 +77,11 @@ import com.zzu.zhizai.ui.screens.MineSubpageHost
 import com.zzu.zhizai.ui.screens.NewsRadarScreen
 import com.zzu.zhizai.ui.screens.SettingsScreen
 import com.zzu.zhizai.ui.theme.ZhizaiTheme
+import com.zzu.zhizai.widget.WidgetUpdater
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 internal data class PredictiveBackVisual(
@@ -91,6 +100,20 @@ internal data class PredictiveBackVisual(
 internal fun sanitizePredictiveBackProgress(raw: Float, fallback: Float = 0f): Float {
     if (raw.isFinite() && raw >= 0f) return raw.coerceAtMost(1f)
     return if (fallback.isFinite()) fallback.coerceIn(0f, 1f) else 0f
+}
+
+/** 当 OEM（如 Flyme 12）的 BackEvent.progress 始终返回 0.0 时，用 touchX 位移回退估算跟手进度 */
+internal fun computeTouchXFallbackProgress(
+    touchX: Float,
+    anchorX: Float?,
+    containerWidthPx: Int,
+    swipeFromRight: Boolean,
+): Float {
+    if (!touchX.isFinite() || anchorX == null || !anchorX.isFinite() || containerWidthPx <= 0) return 0f
+    val delta = if (swipeFromRight) anchorX - touchX else touchX - anchorX
+    if (delta <= 0f) return 0f
+    val span = (containerWidthPx * 0.45f).coerceAtLeast(180f)
+    return (delta / span).coerceIn(0f, 1f)
 }
 
 /** 将 Android 14+/15/16 边缘返回进度映射为跟手缩放/圆角/位移及底层透出参数 */
@@ -138,33 +161,38 @@ internal object ProcessLaunchState {
     }
 }
 
-class MainActivity : ComponentActivity() {
+private sealed interface MainRoute {
+    data object RootTabs : MainRoute
+    data class Subpage(val subpage: MineSubpage) : MainRoute
+}
+
+class MainActivity : AppCompatActivity() {
 
     private var pendingWidgetDest by mutableStateOf<String?>(null)
     private var widgetDestNonce by mutableLongStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(
-                AndroidColor.TRANSPARENT,
-                AndroidColor.TRANSPARENT,
-            ),
-            navigationBarStyle = SystemBarStyle.auto(
-                AndroidColor.TRANSPARENT,
-                AndroidColor.TRANSPARENT,
-            ),
-        )
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // 主动触发 navigationEventDispatcher 初始化，确保 OnBackInvokedDefaultInput 及时注册
+        navigationEventDispatcher
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         handleWidgetIntent(intent)
 
         val appGraph = (application as ZhizaiApplication).appGraph
 
         setContent {
-            val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
-            LaunchedEffect(uiPrefs.dynamicColorEnabled) {
+            val dynamicColorEnabled by remember(appGraph) {
+                appGraph.prefsStore.uiPrefsFlow
+                    .map { it.dynamicColorEnabled }
+                    .distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = appGraph.prefsStore.uiPrefsFlow.value.dynamicColorEnabled)
+            LaunchedEffect(dynamicColorEnabled) {
                 appGraph.notifyWidgetsUpdated()
             }
-            ZhizaiTheme(dynamicColor = uiPrefs.dynamicColorEnabled) {
+            ZhizaiTheme(dynamicColor = dynamicColorEnabled) {
                 MainAppScaffold(
                     appGraph = appGraph,
                     widgetDest = pendingWidgetDest,
@@ -212,19 +240,62 @@ fun MainAppScaffold(
     widgetDestNonce: Long = 0L,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
+    val prefsStore = appGraph.prefsStore
+    val initialPrefs = remember(appGraph) { prefsStore.uiPrefsFlow.value }
+    val radarEnabled by remember(appGraph) {
+        prefsStore.uiPrefsFlow.map { it.isFeatureEnabled(AppFeature.RADAR) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = initialPrefs.isFeatureEnabled(AppFeature.RADAR))
+    val assistantEnabled by remember(appGraph) {
+        prefsStore.uiPrefsFlow.map { it.isFeatureEnabled(AppFeature.ASSISTANT) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = initialPrefs.isFeatureEnabled(AppFeature.ASSISTANT))
+    val todoEnabled by remember(appGraph) {
+        prefsStore.uiPrefsFlow.map { it.isFeatureEnabled(AppFeature.TODO) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = initialPrefs.isFeatureEnabled(AppFeature.TODO))
+    val dockLayout by remember(appGraph) {
+        prefsStore.uiPrefsFlow.map { it.dockLayout }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = initialPrefs.dockLayout)
+    val orbTopSafeMode by remember(appGraph) {
+        prefsStore.uiPrefsFlow.map { it.orbTopSafeMode }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = initialPrefs.orbTopSafeMode)
+    val predictiveBackEnabled by remember(appGraph) {
+        prefsStore.uiPrefsFlow.map { it.predictiveBackEnabled }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = initialPrefs.predictiveBackEnabled)
     val pendingReminder by appGraph.agentEngine.pendingReminder.collectAsStateWithLifecycle()
 
-    val radarEnabled = uiPrefs.isFeatureEnabled(AppFeature.RADAR)
-    val assistantEnabled = uiPrefs.isFeatureEnabled(AppFeature.ASSISTANT)
-    val todoEnabled = uiPrefs.isFeatureEnabled(AppFeature.TODO)
     val visibleDockTabs = remember(radarEnabled) { resolveVisibleDockTabs(radarEnabled) }
 
     var selectedTab by remember { mutableStateOf(DockTab.TODAY) }
-    var activeSubpage by remember { mutableStateOf<MineSubpage?>(null) }
+    val visitedTabs = remember { mutableStateListOf(DockTab.TODAY) }
+    LaunchedEffect(selectedTab) {
+        if (selectedTab !in visitedTabs) {
+            visitedTabs.add(selectedTab)
+        }
+    }
+    val navBackStack = remember { mutableStateListOf<MainRoute>(MainRoute.RootTabs) }
+    val activeSubpage = (navBackStack.lastOrNull() as? MainRoute.Subpage)?.subpage
+    val openSubpage: (MineSubpage) -> Unit = { subpage ->
+        val top = navBackStack.lastOrNull()
+        if (top is MainRoute.Subpage) {
+            if (top.subpage != subpage) {
+                navBackStack[navBackStack.lastIndex] = MainRoute.Subpage(subpage)
+            }
+        } else {
+            navBackStack.add(MainRoute.Subpage(subpage))
+        }
+    }
+    val popToRootTabs: () -> Unit = {
+        while (navBackStack.size > 1) {
+            navBackStack.removeAt(navBackStack.lastIndex)
+        }
+    }
+    val popOneSubpage: () -> Unit = {
+        if (navBackStack.size > 1) {
+            navBackStack.removeAt(navBackStack.lastIndex)
+        }
+    }
+
     var requestedHomeSegment by remember { mutableStateOf<Int?>(null) }
     var homeSegmentNonce by remember { mutableLongStateOf(0L) }
-
     var assistantOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(radarEnabled) {
@@ -242,7 +313,7 @@ fun MainAppScaffold(
     LaunchedEffect(widgetDestNonce) {
         if (widgetDestNonce > 0L && !widgetDest.isNullOrBlank()) {
             assistantOpen = false
-            activeSubpage = null
+            popToRootTabs()
             when (widgetDest) {
                 WidgetUpdater.DEST_TODAY -> {
                     selectedTab = DockTab.TODAY
@@ -266,11 +337,12 @@ fun MainAppScaffold(
             }
         }
     }
+
     var initialChatPrompt by remember { mutableStateOf<String?>(null) }
     var promptNonce by remember { mutableLongStateOf(0L) }
     var autoSendInitial by remember { mutableStateOf(false) }
 
-    val initialOnboardingCompleted = remember(appGraph) { uiPrefs.onboardingCompleted }
+    val initialOnboardingCompleted = remember(appGraph) { initialPrefs.onboardingCompleted }
     val coldLaunchSplash = remember { ProcessLaunchState.consumeColdLaunchSplash() }
     var showIntroSplash by remember { mutableStateOf(coldLaunchSplash) }
     var splashIsFullIntro by remember { mutableStateOf(!initialOnboardingCompleted) }
@@ -319,13 +391,12 @@ fun MainAppScaffold(
         showIntroSplash = true
     }
 
-    // 统一单桥接 OnBackPressedCallback（对齐 Han1meViewer / Android 16 规范）：
-    // 根页「今日」与每日 480ms 非阻塞片头期间保持 isEnabled = false，确保系统 Back-to-Home 原生动画不被拦截；
-    // 仅在浮窗/二级页/非今日 Tab/全量片头与引导页启用，并清洗 OEM 可能下发的 NaN progress。
-    val canInterceptBack = (showIntroSplash && splashIsFullIntro) ||
+    // 非 NavDisplay 层（浮窗/引导/非今日 Tab）的预测性返回：
+    // 二级页在栈上时（navBackStack.size > 1）完全交给 NavDisplay 处理；
+    // 根页「今日」且无浮层时全部禁用，确保系统原生 Back-to-Home 回调完整生效。
+    val canInterceptRootBack = (showIntroSplash && splashIsFullIntro) ||
         showOnboardingTutorial ||
         assistantOpen ||
-        activeSubpage != null ||
         selectedTab != DockTab.TODAY
 
     val latestShowIntroSplash by rememberUpdatedState(showIntroSplash)
@@ -333,97 +404,57 @@ fun MainAppScaffold(
     val latestShowOnboarding by rememberUpdatedState(showOnboardingTutorial)
     val latestOnboardingStep by rememberUpdatedState(onboardingStep)
     val latestAssistantOpen by rememberUpdatedState(assistantOpen)
-    val latestActiveSubpage by rememberUpdatedState(activeSubpage)
     val latestSelectedTab by rememberUpdatedState(selectedTab)
-    val latestPredictiveEnabled by rememberUpdatedState(uiPrefs.predictiveBackEnabled)
+    val latestPredictiveEnabled by rememberUpdatedState(predictiveBackEnabled)
     val latestFinishOnboarding by rememberUpdatedState(finishOnboarding)
 
-    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-    val backCallback = remember {
-        object : OnBackPressedCallback(false) {
-            private var lastGoodProgress = 0f
-            private var anchorY: Float? = null
-
-            private fun isPreviewableLayer(): Boolean =
-                !(latestShowIntroSplash && latestSplashIsFullIntro) &&
-                    !latestShowOnboarding &&
-                    (latestAssistantOpen || latestActiveSubpage != null || latestSelectedTab != DockTab.TODAY)
-
-            private fun resetGesture() {
-                lastGoodProgress = 0f
-                anchorY = null
-                backProgress = 0f
-                backTouchDeltaY = 0f
-            }
-
-            override fun handleOnBackStarted(backEvent: BackEventCompat) {
-                anchorY = backEvent.touchY.takeIf { it.isFinite() }
-                lastGoodProgress = 0f
-                Log.d("PredictiveBack", "onBackStarted progress=${backEvent.progress} edge=${backEvent.swipeEdge}")
-                if (latestPredictiveEnabled && isPreviewableLayer()) {
-                    val p = sanitizePredictiveBackProgress(backEvent.progress, 0f)
-                    lastGoodProgress = p
-                    backSwipeFromRight = backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT
-                    backProgress = p
-                    backTouchDeltaY = 0f
-                }
-            }
-
-            override fun handleOnBackProgressed(backEvent: BackEventCompat) {
-                if (!latestPredictiveEnabled || !isPreviewableLayer()) return
+    PredictiveBackHandler(enabled = navBackStack.size == 1 && canInterceptRootBack) { progressFlow ->
+        val previewable = !(latestShowIntroSplash && latestSplashIsFullIntro) &&
+            !latestShowOnboarding &&
+            (latestAssistantOpen || latestSelectedTab != DockTab.TODAY)
+        var anchorY: Float? = null
+        var lastGoodProgress = 0f
+        try {
+            progressFlow.collect { backEvent ->
                 val p = sanitizePredictiveBackProgress(backEvent.progress, lastGoodProgress)
                 lastGoodProgress = p
-                backProgress = p
-                backSwipeFromRight = backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT
-                val safeTouchY = backEvent.touchY.takeIf { it.isFinite() }
-                if (safeTouchY != null) {
-                    val startY = anchorY ?: safeTouchY.also { anchorY = it }
-                    val factor = if (latestAssistantOpen) 0.25f else 0.2f
-                    backTouchDeltaY = (safeTouchY - startY) * factor
+                if (latestPredictiveEnabled && previewable) {
+                    backProgress = p
+                    backSwipeFromRight = backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT
+                    val safeY = backEvent.touchY.takeIf { it.isFinite() }
+                    if (safeY != null) {
+                        val startY = anchorY ?: safeY.also { anchorY = it }
+                        val factor = if (latestAssistantOpen) 0.25f else 0.2f
+                        backTouchDeltaY = (safeY - startY) * factor
+                    }
                 }
             }
-
-            override fun handleOnBackCancelled() {
-                Log.d("PredictiveBack", "onBackCancelled")
-                resetGesture()
-            }
-
-            override fun handleOnBackPressed() {
-                resetGesture()
-                when {
-                    latestShowIntroSplash && latestSplashIsFullIntro -> {
-                        showIntroSplash = false
-                        showOnboardingTutorial = true
-                    }
-                    latestShowOnboarding -> {
-                        if (latestOnboardingStep > 0) {
-                            onboardingStep -= 1
-                        } else {
-                            latestFinishOnboarding(false)
-                        }
-                    }
-                    latestAssistantOpen -> assistantOpen = false
-                    latestActiveSubpage != null -> activeSubpage = null
-                    latestSelectedTab != DockTab.TODAY -> selectedTab = DockTab.TODAY
+            backProgress = 0f
+            backTouchDeltaY = 0f
+            when {
+                latestShowIntroSplash && latestSplashIsFullIntro -> {
+                    showIntroSplash = false
+                    showOnboardingTutorial = true
                 }
+                latestShowOnboarding -> {
+                    if (latestOnboardingStep > 0) {
+                        onboardingStep -= 1
+                    } else {
+                        latestFinishOnboarding(false)
+                    }
+                }
+                latestAssistantOpen -> assistantOpen = false
+                latestSelectedTab != DockTab.TODAY -> selectedTab = DockTab.TODAY
             }
-        }
-    }
-
-    SideEffect {
-        backCallback.isEnabled = canInterceptBack
-    }
-
-    DisposableEffect(backDispatcher, backCallback) {
-        backDispatcher?.addCallback(backCallback)
-        onDispose {
-            backCallback.remove()
+        } catch (_: CancellationException) {
+            backProgress = 0f
+            backTouchDeltaY = 0f
         }
     }
 
     val openMorphWithPrompt: (String) -> Unit = { prompt ->
-        if (!uiPrefs.isFeatureEnabled(AppFeature.ASSISTANT)) {
-            appGraph.prefsStore.setFeatureEnabled(AppFeature.ASSISTANT, true)
+        if (!prefsStore.uiPrefsFlow.value.isFeatureEnabled(AppFeature.ASSISTANT)) {
+            prefsStore.setFeatureEnabled(AppFeature.ASSISTANT, true)
         }
         appGraph.agentEngine.consumePendingReminder()
         initialChatPrompt = prompt
@@ -446,43 +477,45 @@ fun MainAppScaffold(
         }
     }
 
-    val allPlugins by appGraph.pluginRegistry.pluginsFlow.collectAsStateWithLifecycle()
-    val enabledPluginCount = allPlugins.count { it.id !in uiPrefs.disabledPluginIds }
+    val allPlugins by remember(appGraph, assistantOpen) {
+        if (assistantOpen) appGraph.pluginRegistry.pluginsFlow else emptyFlow()
+    }.collectAsStateWithLifecycle(initialValue = appGraph.pluginRegistry.pluginsFlow.value)
+    val disabledPluginIds by remember(appGraph, assistantOpen) {
+        if (assistantOpen) {
+            prefsStore.uiPrefsFlow.map { it.disabledPluginIds }.distinctUntilChanged()
+        } else {
+            emptyFlow()
+        }
+    }.collectAsStateWithLifecycle(initialValue = prefsStore.uiPrefsFlow.value.disabledPluginIds)
+    val enabledPluginCount = allPlugins.count { it.id !in disabledPluginIds }
 
     val context = LocalContext.current
     val cycleDockLayout: () -> Unit = {
-        val next = uiPrefs.dockLayout.nextMode()
-        appGraph.prefsStore.setDockLayout(next)
+        val next = dockLayout.nextMode()
+        prefsStore.setDockLayout(next)
         Toast.makeText(context, "导航栏：${next.label}", Toast.LENGTH_SHORT).show()
     }
 
-    val avoidMode = if (uiPrefs.orbTopSafeMode) {
+    val avoidMode = if (orbTopSafeMode) {
         OrbAvoidMode.TOP_SAFE_DOCK
     } else {
         OrbAvoidMode.SMART_DOCK_BUDDY
     }
-    val reserveTopOrbSpace = assistantEnabled && uiPrefs.orbTopSafeMode && !assistantOpen
-    val tabReserveTopOrbSpace = reserveTopOrbSpace && uiPrefs.dockLayout != DockLayoutMode.RIGHT_VERTICAL
+    val reserveTopOrbSpace = assistantEnabled && orbTopSafeMode && !assistantOpen
+    val tabReserveTopOrbSpace = reserveTopOrbSpace && dockLayout != DockLayoutMode.RIGHT_VERTICAL
     val leftDockInset by animateDpAsState(
-        targetValue = if (activeSubpage == null && uiPrefs.dockLayout == DockLayoutMode.LEFT_VERTICAL) 58.dp else 0.dp,
+        targetValue = if (activeSubpage == null && dockLayout == DockLayoutMode.LEFT_VERTICAL) 58.dp else 0.dp,
         animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "leftDockInset",
     )
     val rightDockInset by animateDpAsState(
-        targetValue = if (activeSubpage == null && uiPrefs.dockLayout == DockLayoutMode.RIGHT_VERTICAL) 58.dp else 0.dp,
+        targetValue = if (activeSubpage == null && dockLayout == DockLayoutMode.RIGHT_VERTICAL) 58.dp else 0.dp,
         animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "rightDockInset",
     )
 
-    val effectiveBackProgress = if (uiPrefs.predictiveBackEnabled) backProgress else 0f
-    val subpageBackProgress = if (!assistantOpen && activeSubpage != null) effectiveBackProgress else 0f
+    val effectiveBackProgress = if (predictiveBackEnabled) backProgress else 0f
     val tabBackProgress = if (!assistantOpen && activeSubpage == null && selectedTab != DockTab.TODAY) effectiveBackProgress else 0f
-    val subpageBackVisual = computePredictiveBackVisual(
-        progress = subpageBackProgress,
-        swipeFromRight = backSwipeFromRight,
-        touchDeltaY = backTouchDeltaY,
-        isOverlay = false,
-    )
     val tabBackVisual = computePredictiveBackVisual(
         progress = tabBackProgress,
         swipeFromRight = backSwipeFromRight,
@@ -490,154 +523,201 @@ fun MainAppScaffold(
         isOverlay = false,
     )
 
+    // Navigation 3 1.2.2 的 rememberDecoratedNavEntries 会缓存 entry，动态参数统一通过 State 引用透传
+    val selectedTabState = rememberUpdatedState(selectedTab)
+    val tabReserveTopOrbSpaceState = rememberUpdatedState(tabReserveTopOrbSpace)
+    val leftDockInsetState = rememberUpdatedState(leftDockInset)
+    val rightDockInsetState = rememberUpdatedState(rightDockInset)
+    val dailyIntroActiveState = rememberUpdatedState(dailyIntroActive)
+    val dailySplashTransitionState = rememberUpdatedState(dailySplashTransition)
+    val tabBackProgressState = rememberUpdatedState(tabBackProgress)
+    val tabBackVisualState = rememberUpdatedState(tabBackVisual)
+    val requestedHomeSegmentState = rememberUpdatedState(requestedHomeSegment)
+    val homeSegmentNonceState = rememberUpdatedState(homeSegmentNonce)
+    val reserveTopOrbSpaceState = rememberUpdatedState(reserveTopOrbSpace)
+    val activeSubpageState = rememberUpdatedState(activeSubpage)
+    val predictiveBackEnabledState = rememberUpdatedState(predictiveBackEnabled)
+    val openSubpageState = rememberUpdatedState(openSubpage)
+    val popOneSubpageState = rememberUpdatedState(popOneSubpage)
+    val openMorphWithPromptState = rememberUpdatedState(openMorphWithPrompt)
+    val openMorphInCreativeModeState = rememberUpdatedState(openMorphInCreativeMode)
+    val replayOnboardingState = rememberUpdatedState(replayOnboarding)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(scheme.background)
             .onSizeChanged { containerSize = it },
     ) {
-        // 当在「雷达/我的」一级页侧滑返回时，底层实时透出「今日」首页，实现真·预见式返回预览
-        if (activeSubpage == null && selectedTab != DockTab.TODAY && tabBackProgress > 0.001f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = tabBackVisual.underlayScale
-                        scaleY = tabBackVisual.underlayScale
-                        translationX = containerSize.width * tabBackVisual.underlayTranslationXFactor
-                    },
-            ) {
-                HomeScreen(
-                    appGraph = appGraph,
-                    reserveTopOrbSpace = tabReserveTopOrbSpace,
-                    requestedSegment = requestedHomeSegment,
-                    segmentRequestNonce = homeSegmentNonce,
-                    onNavigateToChat = openMorphWithPrompt,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = tabBackVisual.scrimAlpha)),
-            )
-        }
-
-        // 主 Tab 页面层：始终挂载在底层，二级详情页侧滑返回时可真实透出底下的「我的」页
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    if (dailyIntroActive) {
-                        alpha = dailySplashTransition.homeContentAlpha
-                        scaleX = dailySplashTransition.homeContentScale
-                        scaleY = dailySplashTransition.homeContentScale
-                        translationY = dailySplashTransition.homeContentOffsetDp.dp.toPx()
-                    } else if (subpageBackProgress > 0.001f) {
-                        scaleX = subpageBackVisual.underlayScale
-                        scaleY = subpageBackVisual.underlayScale
-                        translationX = containerSize.width * subpageBackVisual.underlayTranslationXFactor
-                    } else if (tabBackProgress > 0.001f) {
-                        scaleX = tabBackVisual.scale
-                        scaleY = tabBackVisual.scale
-                        translationX = containerSize.width * tabBackVisual.translationXFactor
-                        translationY = tabBackVisual.translationY
-                        alpha = tabBackVisual.alpha
-                        transformOrigin = TransformOrigin(tabBackVisual.pivotX, 0.5f)
-                        shadowElevation = 18.dp.toPx() * tabBackProgress
-                    }
+        NavDisplay(
+            backStack = navBackStack,
+            onBack = { popOneSubpageState.value() },
+            entryDecorators = listOf(
+                rememberSaveableStateHolderNavEntryDecorator(),
+            ),
+            transitionSpec = {
+                (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it } +
+                    fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -(it * 0.18f).toInt() } +
+                        fadeOut(tween(180)))
+            },
+            popTransitionSpec = {
+                (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -(it * 0.18f).toInt() } +
+                    fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it } +
+                        fadeOut(tween(200)))
+            },
+            predictivePopTransitionSpec = { _ ->
+                if (predictiveBackEnabledState.value) {
+                    (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { -(it * 0.22f).toInt() } +
+                        fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { it } +
+                            scaleOut(tween(280, easing = FastOutSlowInEasing), targetScale = 0.88f) +
+                            fadeOut(tween(260)))
+                } else {
+                    ContentTransform(EnterTransition.None, ExitTransition.None)
                 }
-                .clip(
-                    if (tabBackProgress > 0.001f) {
-                        RoundedCornerShape(tabBackVisual.cornerRadius)
-                    } else {
-                        RoundedCornerShape(0.dp)
-                    },
-                ),
-        ) {
-            Crossfade(
-                targetState = selectedTab,
-                animationSpec = tween(durationMillis = 200),
-                label = "dockTabCrossfade",
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = leftDockInset, end = rightDockInset),
-            ) { tab ->
-                when (tab) {
-                    DockTab.TODAY -> HomeScreen(
-                        appGraph = appGraph,
-                        reserveTopOrbSpace = tabReserveTopOrbSpace,
-                        requestedSegment = requestedHomeSegment,
-                        segmentRequestNonce = homeSegmentNonce,
-                        onNavigateToChat = openMorphWithPrompt,
-                    )
-                    DockTab.RADAR -> NewsRadarScreen(
-                        appGraph = appGraph,
-                        reserveTopOrbSpace = tabReserveTopOrbSpace,
-                        onOpenAiPrompt = openMorphWithPrompt,
-                    )
-                    DockTab.MINE -> SettingsScreen(
-                        appGraph = appGraph,
-                        reserveTopOrbSpace = tabReserveTopOrbSpace,
-                        onOpenSubpage = { activeSubpage = it },
-                        onOpenAiPrompt = openMorphWithPrompt,
-                    )
-                }
-            }
-        }
+            },
+            entryProvider = entryProvider {
+                entry<MainRoute.RootTabs> {
+                    val curTab = selectedTabState.value
+                    val curTabReserve = tabReserveTopOrbSpaceState.value
+                    val curTabBackP = tabBackProgressState.value
+                    val curTabBackV = tabBackVisualState.value
+                    val curDailyActive = dailyIntroActiveState.value
+                    val curDaily = dailySplashTransitionState.value
 
-        // 二级详情页层：叠于主 Tab 之上，侧滑返回时卡片跟随手指缩放位移并显露底层「我的」
-        val currentSubpage = activeSubpage
-        if (currentSubpage != null) {
-            if (subpageBackProgress > 0.001f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = subpageBackVisual.scrimAlpha)),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        if (subpageBackProgress > 0.001f) {
-                            scaleX = subpageBackVisual.scale
-                            scaleY = subpageBackVisual.scale
-                            translationX = containerSize.width * subpageBackVisual.translationXFactor
-                            translationY = subpageBackVisual.translationY
-                            alpha = subpageBackVisual.alpha
-                            transformOrigin = TransformOrigin(subpageBackVisual.pivotX, 0.5f)
-                            shadowElevation = 20.dp.toPx() * subpageBackProgress
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (activeSubpageState.value == null && curTab != DockTab.TODAY && curTabBackP > 0.001f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = curTabBackV.underlayScale
+                                        scaleY = curTabBackV.underlayScale
+                                        translationX = containerSize.width * curTabBackV.underlayTranslationXFactor
+                                    },
+                            ) {
+                                HomeScreen(
+                                    appGraph = appGraph,
+                                    reserveTopOrbSpace = curTabReserve,
+                                    requestedSegment = requestedHomeSegmentState.value,
+                                    segmentRequestNonce = homeSegmentNonceState.value,
+                                    onNavigateToChat = openMorphWithPromptState.value,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = curTabBackV.scrimAlpha)),
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    if (curDailyActive) {
+                                        alpha = curDaily.homeContentAlpha
+                                        scaleX = curDaily.homeContentScale
+                                        scaleY = curDaily.homeContentScale
+                                        translationY = curDaily.homeContentOffsetDp.dp.toPx()
+                                    } else if (curTabBackP > 0.001f) {
+                                        scaleX = curTabBackV.scale
+                                        scaleY = curTabBackV.scale
+                                        translationX = containerSize.width * curTabBackV.translationXFactor
+                                        translationY = curTabBackV.translationY
+                                        alpha = curTabBackV.alpha
+                                        transformOrigin = TransformOrigin(curTabBackV.pivotX, 0.5f)
+                                        shadowElevation = 18.dp.toPx() * curTabBackP
+                                    } else {
+                                        alpha = 1f
+                                    }
+                                }
+                                .clip(
+                                    if (curTabBackP > 0.001f) {
+                                        RoundedCornerShape(curTabBackV.cornerRadius)
+                                    } else {
+                                        RoundedCornerShape(0.dp)
+                                    },
+                                ),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(
+                                        start = leftDockInsetState.value,
+                                        end = rightDockInsetState.value,
+                                    ),
+                            ) {
+                                // 保留已访问 Tab 的组合状态与列表滚动位置，隐藏 Tab 零测量/零绘制/零点击拦截，彻底消除切回「今日」的冷重建掉帧
+                                visitedTabs.forEach { tab ->
+                                    val isSelected = tab == curTab
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .layout { measurable, constraints ->
+                                                if (!isSelected) {
+                                                    layout(0, 0) {}
+                                                } else {
+                                                    val placeable = measurable.measure(constraints)
+                                                    layout(placeable.width, placeable.height) {
+                                                        placeable.place(0, 0)
+                                                    }
+                                                }
+                                            },
+                                    ) {
+                                        when (tab) {
+                                            DockTab.TODAY -> HomeScreen(
+                                                appGraph = appGraph,
+                                                reserveTopOrbSpace = curTabReserve,
+                                                requestedSegment = requestedHomeSegmentState.value,
+                                                segmentRequestNonce = homeSegmentNonceState.value,
+                                                onNavigateToChat = openMorphWithPromptState.value,
+                                            )
+                                            DockTab.RADAR -> NewsRadarScreen(
+                                                appGraph = appGraph,
+                                                reserveTopOrbSpace = curTabReserve,
+                                                onOpenAiPrompt = openMorphWithPromptState.value,
+                                            )
+                                            DockTab.MINE -> SettingsScreen(
+                                                appGraph = appGraph,
+                                                reserveTopOrbSpace = curTabReserve,
+                                                isOccluded = (curTab != DockTab.MINE) || activeSubpageState.value != null,
+                                                onOpenSubpage = { openSubpageState.value(it) },
+                                                onOpenAiPrompt = openMorphWithPromptState.value,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                    .clip(
-                        if (subpageBackProgress > 0.001f) {
-                            RoundedCornerShape(subpageBackVisual.cornerRadius)
-                        } else {
-                            RoundedCornerShape(0.dp)
-                        },
-                    ),
-            ) {
-                MineSubpageHost(
-                    appGraph = appGraph,
-                    subpage = currentSubpage,
-                    reserveTopOrbSpace = reserveTopOrbSpace,
-                    onBack = { activeSubpage = null },
-                    onTryPlugin = openMorphWithPrompt,
-                    onLaunchCreativeMode = openMorphInCreativeMode,
-                    onReplayOnboarding = replayOnboarding,
-                )
-            }
-        }
+                }
+
+                entry<MainRoute.Subpage> { route ->
+                    MineSubpageHost(
+                        appGraph = appGraph,
+                        subpage = route.subpage,
+                        reserveTopOrbSpace = reserveTopOrbSpaceState.value,
+                        onBack = { popOneSubpageState.value() },
+                        onTryPlugin = openMorphWithPromptState.value,
+                        onLaunchCreativeMode = openMorphInCreativeModeState.value,
+                        onReplayOnboarding = replayOnboardingState.value,
+                    )
+                }
+            },
+        )
 
         // 悬浮胶囊 Dock（支持按需隐藏雷达页与四向单手停靠）
         FloatingDockOverlay(
             visible = activeSubpage == null && !assistantOpen && !showOnboardingTutorial && (!showIntroSplash || dailyIntroActive),
             selectedTab = selectedTab,
-            dockLayout = uiPrefs.dockLayout,
-            reserveCenterBuddySlot = assistantEnabled && !uiPrefs.orbTopSafeMode,
+            dockLayout = dockLayout,
+            reserveCenterBuddySlot = assistantEnabled && !orbTopSafeMode,
             visibleTabs = visibleDockTabs,
             onSelectTab = { tab ->
-                activeSubpage = null
+                popToRootTabs()
                 selectedTab = tab
             },
             onCycleDockLayout = cycleDockLayout,
@@ -672,30 +752,37 @@ fun MainAppScaffold(
                 onOpenPluginHub = {
                     assistantOpen = false
                     selectedTab = DockTab.MINE
-                    activeSubpage = MineSubpage.PLUGINS
+                    openSubpage(MineSubpage.PLUGINS)
                 },
                 onOpenLlmSettings = {
                     assistantOpen = false
                     selectedTab = DockTab.MINE
-                    activeSubpage = MineSubpage.LLM
+                    openSubpage(MineSubpage.LLM)
                 },
             )
         }
 
-        // 「智友」伴侣球：绘制于对话浮窗之上，打开时保持 Rive 动画飞入左上角头像槽位
-        val mountAssistantBall = assistantEnabled && !showOnboardingTutorial && (!showIntroSplash || dailyIntroActive)
+        // 「智友」伴侣球：在「功能模块开关」页内暂时关闭时保持挂载但隐藏，避免 RiveAnimationView 销毁重建造成 ~400ms 卡顿
+        val keepOrbMountedForToggle = activeSubpage == MineSubpage.FEATURES
+        val mountAssistantBall = (assistantEnabled || keepOrbMountedForToggle) &&
+            !showOnboardingTutorial &&
+            (!showIntroSplash || dailyIntroActive)
         if (mountAssistantBall) {
             AssistantBallOverlay(
                 appGraph = appGraph,
                 chatOpen = assistantOpen,
-                dockLayout = uiPrefs.dockLayout,
+                dockLayout = dockLayout,
                 dockWidthPx = dockWidthPx,
                 avoidMode = avoidMode,
                 isListScrolling = false,
                 inSubpage = activeSubpage != null,
                 pendingReminder = pendingReminder,
                 containerSize = containerSize,
-                externalVisibilityAlpha = if (dailyIntroActive) dailySplashTransition.targetOrbAlpha else 1f,
+                externalVisibilityAlpha = when {
+                    !assistantEnabled -> 0f
+                    dailyIntroActive -> dailySplashTransition.targetOrbAlpha
+                    else -> 1f
+                },
                 skipAppearAnimation = !splashIsFullIntro,
                 chatSlotCenterInWindow = orbSlotCenterInWindow,
                 onOrbCenterInWindow = { center -> orbCenterInWindow = center },
@@ -714,10 +801,13 @@ fun MainAppScaffold(
             exit = fadeOut(tween(220, easing = FastOutSlowInEasing)),
             label = "onboardingTutorialVisibility",
         ) {
+            val onboardingDisabledFeatures by remember(appGraph) {
+                prefsStore.uiPrefsFlow.map { it.disabledFeatures }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = prefsStore.uiPrefsFlow.value.disabledFeatures)
             OnboardingTutorialOverlay(
                 currentStep = onboardingStep,
-                currentDockLayout = uiPrefs.dockLayout,
-                disabledFeatures = uiPrefs.disabledFeatures,
+                currentDockLayout = dockLayout,
+                disabledFeatures = onboardingDisabledFeatures,
                 onToggleFeature = { feature, enabled ->
                     appGraph.prefsStore.setFeatureEnabled(feature, enabled)
                 },

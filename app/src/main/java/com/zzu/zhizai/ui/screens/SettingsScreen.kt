@@ -63,6 +63,7 @@ import com.zzu.zhizai.core.AppGraph
 import com.zzu.zhizai.core.agent.LlmProviderCatalog
 import com.zzu.zhizai.data.prefs.AppFeature
 import com.zzu.zhizai.domain.EnergyStats
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -77,6 +78,7 @@ import java.util.Locale
 fun SettingsScreen(
     appGraph: AppGraph,
     reserveTopOrbSpace: Boolean = false,
+    isOccluded: Boolean = false,
     onOpenSubpage: (MineSubpage) -> Unit = {},
     onOpenAiPrompt: (String) -> Unit = {},
 ) {
@@ -87,7 +89,9 @@ fun SettingsScreen(
     val authStatus by appGraph.authRepo.statusFlow.collectAsStateWithLifecycle()
     val profile by appGraph.userProfile.collectAsStateWithLifecycle()
     val electricity by appGraph.electricityRepo.electricityFlow.collectAsStateWithLifecycle()
-    val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
+    val uiPrefs by remember(appGraph, isOccluded) {
+        if (isOccluded) emptyFlow() else appGraph.prefsStore.uiPrefsFlow
+    }.collectAsStateWithLifecycle(initialValue = appGraph.prefsStore.uiPrefsFlow.value)
     val llmConfigured by appGraph.llmClient.isConfiguredFlow.collectAsStateWithLifecycle()
     val didaStatus by appGraph.didaSyncRepo.statusFlow.collectAsStateWithLifecycle()
 
@@ -101,7 +105,9 @@ fun SettingsScreen(
         appGraph.electricityRepo.getDormElectricity()
     }
 
-    val allPlugins by appGraph.pluginRegistry.pluginsFlow.collectAsStateWithLifecycle()
+    val allPlugins by remember(appGraph, isOccluded) {
+        if (isOccluded) emptyFlow() else appGraph.pluginRegistry.pluginsFlow
+    }.collectAsStateWithLifecycle(initialValue = appGraph.pluginRegistry.pluginsFlow.value)
     val enabledPluginCount = allPlugins.count { it.id !in uiPrefs.disabledPluginIds }
 
     val dormEnergyEnabled = uiPrefs.isFeatureEnabled(AppFeature.DORM_ENERGY)
