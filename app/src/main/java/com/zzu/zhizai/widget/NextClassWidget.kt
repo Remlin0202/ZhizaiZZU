@@ -31,6 +31,7 @@ class NextClassWidget : BaseCampusWidgetProvider() {
             !appGraph.courseRepo.isUsingSampleData()
         val syncState = WidgetSchedule.resolveScheduleState(scheduleSynced, meta, today)
         val currentWeek = appGraph.courseRepo.currentTeachingWeek(today)
+        val tomorrowWeek = appGraph.courseRepo.currentTeachingWeek(tomorrow)
 
         val todayCourses = if (syncState == WidgetSchedule.SyncVisualState.ACTIVE) {
             appGraph.courseRepo.getCoursesForDate(today)
@@ -51,6 +52,7 @@ class NextClassWidget : BaseCampusWidgetProvider() {
             tomorrowCourses = tomorrowCourses,
             nowTime = nowTime,
             sectionTimeProvider = sectionTime,
+            tomorrowWeek = tomorrowWeek,
         )
 
         for (appWidgetId in appWidgetIds) {

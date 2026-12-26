@@ -171,7 +171,7 @@ class ShareImportActivity : ComponentActivity() {
                             enabled = !isAnalyzing && title.isNotBlank(),
                             onClick = {
                                 scope.launch {
-                                    appGraph.todoDao.insertTodo(
+                                    appGraph.didaSyncRepo.addTodo(
                                         TodoItem(
                                             title = title.trim(),
                                             content = content.trim(),
@@ -180,7 +180,6 @@ class ShareImportActivity : ComponentActivity() {
                                             source = TodoSource.SCREENSHOT,
                                         ),
                                     )
-                                    appGraph.notifyWidgetsUpdated()
                                     Toast.makeText(
                                         this@ShareImportActivity,
                                         "✅ 已存入待办与全景时间轴",

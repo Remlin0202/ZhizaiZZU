@@ -90,16 +90,22 @@ class AssistantBallAndAgentStateTest {
         assertEquals(1f, rest.scale, 0.001f)
         assertEquals(0.dp, rest.cornerRadius)
         assertEquals(0f, rest.translationXFactor, 0.001f)
+        assertEquals(0.94f, rest.underlayScale, 0.001f)
+        assertEquals(0.18f, rest.scrimAlpha, 0.001f)
 
         val midLeft = computePredictiveBackVisual(progress = 0.5f, swipeFromRight = false, isOverlay = true)
-        assertEquals(0.93f, midLeft.scale, 0.001f)
+        assertEquals(0.92f, midLeft.scale, 0.001f)
         assertEquals(14.dp, midLeft.cornerRadius)
         assertTrue(midLeft.translationXFactor > 0f)
+        assertEquals(0.75f, midLeft.pivotX, 0.001f)
+        assertEquals(0.97f, midLeft.underlayScale, 0.001f)
+        assertEquals(0.09f, midLeft.scrimAlpha, 0.001f)
 
         val midRight = computePredictiveBackVisual(progress = 0.5f, swipeFromRight = true, isOverlay = false)
-        assertEquals(0.96f, midRight.scale, 0.001f)
-        assertEquals(11.dp, midRight.cornerRadius)
+        assertEquals(0.93f, midRight.scale, 0.001f)
+        assertEquals(14.dp, midRight.cornerRadius)
         assertTrue(midRight.translationXFactor < 0f)
+        assertEquals(0.25f, midRight.pivotX, 0.001f)
     }
 
     @Test

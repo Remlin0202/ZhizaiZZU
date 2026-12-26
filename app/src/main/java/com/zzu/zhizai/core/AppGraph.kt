@@ -15,7 +15,9 @@ import com.zzu.zhizai.core.net.HttpClients
 import com.zzu.zhizai.core.plugin.AlarmPlugin
 import com.zzu.zhizai.core.plugin.CampusRadarPlugin
 import com.zzu.zhizai.core.plugin.DormElectricityPlugin
+import com.zzu.zhizai.core.plugin.DynamicPluginRepository
 import com.zzu.zhizai.core.plugin.EmptyRoomPlugin
+import com.zzu.zhizai.core.plugin.PluginCreatorPlugin
 import com.zzu.zhizai.core.plugin.PluginRegistry
 import com.zzu.zhizai.core.plugin.SchedulePlugin
 import com.zzu.zhizai.core.plugin.TodoPlugin
@@ -23,6 +25,8 @@ import com.zzu.zhizai.data.auth.AuthRepository
 import com.zzu.zhizai.data.auth.CasClient
 import com.zzu.zhizai.data.auth.TokenStore
 import com.zzu.zhizai.data.db.AppDatabase
+import com.zzu.zhizai.data.dida.DidaClient
+import com.zzu.zhizai.data.dida.DidaSyncRepository
 import com.zzu.zhizai.data.eas.CourseRepository
 import com.zzu.zhizai.data.eas.EasClient
 import com.zzu.zhizai.data.eas.UndergradIdentityProbe
@@ -37,6 +41,8 @@ import com.zzu.zhizai.data.room.RoomCatalog
 import com.zzu.zhizai.widget.WidgetUpdater
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.Json
+import java.io.File
+import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 /**
@@ -77,6 +83,38 @@ class AppGraph(private val context: Context) {
 
     // 认证与数据仓储层
     val authRepo: AuthRepository by lazy { AuthRepository(tokenStore, casClient, ecardClient) }
+
+    // 滴答清单 Open API v1 客户端与双向同步仓库
+    val didaClient: DidaClient by lazy { DidaClient(HttpClients.web, json) }
+    val didaSyncRepo: DidaSyncRepository by lazy {
+        DidaSyncRepository(
+            didaClient = didaClient,
+            todoDao = todoDao,
+            tokenStore = tokenStore,
+            prefsStore = prefsStore,
+            onWidgetsChanged = { notifyWidgetsUpdated() },
+        )
+    }
+
+    // DSH 创造模式动态插件仓库
+    val dynamicPluginRepo: DynamicPluginRepository by lazy {
+        DynamicPluginRepository(
+            storageDir = File(context.filesDir, "dynamic_plugins"),
+            httpClient = HttpClients.web,
+            contextProvider = {
+                val p = userProfile.value
+                val today = LocalDate.now()
+                mapOf(
+                    "today" to today.toString(),
+                    "weekday" to ScheduleText.weekdayName(today.dayOfWeek.value),
+                    "week" to courseRepo.currentTeachingWeek(today).toString(),
+                    "campus" to p.campus,
+                    "major" to p.major,
+                    "grade" to p.grade,
+                )
+            },
+        )
+    }
 
     val courseRepo: CourseRepository by lazy {
         CourseRepository(
@@ -324,18 +362,11 @@ class AppGraph(private val context: Context) {
                 ),
                 TodoPlugin(
                     todoDaoProvider = object : TodoPlugin.TodoOperations {
-                        override suspend fun insertTodo(item: TodoItem): Long {
-                            val id = todoDao.insertTodo(item)
-                            notifyWidgetsUpdated()
-                            return id
-                        }
+                        override suspend fun insertTodo(item: TodoItem): Long = didaSyncRepo.addTodo(item)
 
                         override suspend fun getActiveTodos(): List<TodoItem> = todoDao.getActiveTodos()
 
-                        override suspend fun markComplete(todoId: Long) {
-                            todoDao.markCompleted(todoId)
-                            notifyWidgetsUpdated()
-                        }
+                        override suspend fun markComplete(todoId: Long) = didaSyncRepo.markCompleteById(todoId)
                     },
                 ),
                 DormElectricityPlugin(
@@ -360,6 +391,8 @@ class AppGraph(private val context: Context) {
                     userProfileProvider = { userProfile.value },
                 ),
             )
+            register(PluginCreatorPlugin(dynamicPluginRepo, this))
+            dynamicPluginRepo.loadAllIntoRegistry(this)
         }
     }
 

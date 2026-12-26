@@ -21,17 +21,27 @@
         <!-- 主界面入口 -->
         <activity
             android:name=".MainActivity"
+            android:enableOnBackInvokedCallback="true"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="dida"
+                    android:scheme="zhizaizzu" />
+            </intent-filter>
         </activity>
 
         <!-- 微信/QQ群通知截图系统级分享直通入口 (Vision-to-Todo) -->
         <activity
             android:name=".service.ShareImportActivity"
+            android:enableOnBackInvokedCallback="true"
             android:exported="true"
             android:label="导入待办到《智在郑大》"
             android:theme="@style/Theme.Zhizai">

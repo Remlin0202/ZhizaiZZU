@@ -1,11 +1,11 @@
 package com.zzu.zhizai.core.plugin
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
@@ -20,6 +20,8 @@ class PluginRegistry(
 
     private val plugins = ConcurrentHashMap<String, CampusPlugin>()
     private val orderedIds = Collections.synchronizedList(mutableListOf<String>())
+    private val _pluginsFlow = MutableStateFlow<List<CampusPlugin>>(emptyList())
+    val pluginsFlow: StateFlow<List<CampusPlugin>> = _pluginsFlow.asStateFlow()
 
     /**
      * 注册插件（保持确定顺序以便插件中心稳定展示）
@@ -29,6 +31,23 @@ class PluginRegistry(
         if (!existed) {
             orderedIds.add(plugin.id)
         }
+        publishPlugins()
+    }
+
+    /**
+     * 卸载/热移除指定插件
+     */
+    fun unregister(id: String): Boolean {
+        val removed = plugins.remove(id) != null
+        synchronized(orderedIds) {
+            orderedIds.remove(id)
+        }
+        if (removed) publishPlugins()
+        return removed
+    }
+
+    private fun publishPlugins() {
+        _pluginsFlow.value = getAllPlugins()
     }
 
     /**

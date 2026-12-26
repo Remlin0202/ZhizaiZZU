@@ -9,7 +9,8 @@ enum class TodoSource {
     MANUAL,      // 用户手动添加
     SCREENSHOT,  // 微信/QQ群聊截图多模态解析
     AGENT,       // Agent 智能规划生成
-    NEWS_RADAR   // 校园官网资讯雷达转待办
+    NEWS_RADAR,  // 校园官网资讯雷达转待办
+    DIDA365      // 滴答清单双向同步
 }
 
 @Entity(tableName = "todos")
@@ -24,5 +25,7 @@ data class TodoItem(
     val isCompleted: Boolean = false,
     val source: TodoSource = TodoSource.MANUAL,
     val category: String = "日常",    // 如 "课程作业", "考试准备", "缴费提醒", "竞赛报名"
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val externalId: String? = null,   // 外部平台任务 ID（如滴答清单 taskId）
+    val externalProjectId: String? = null // 外部平台清单 ID（如滴答清单 projectId）
 )

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -132,6 +133,7 @@ fun TodoRowCard(
                     if (item.deadlineText.isNotBlank()) add("截止 ${item.deadlineText}")
                     if (item.source == TodoSource.SCREENSHOT) add("截图导入")
                     if (item.source == TodoSource.NEWS_RADAR) add("雷达转入")
+                    if (item.source == TodoSource.DIDA365 || !item.externalId.isNullOrBlank()) add("滴答清单")
                 }
                 Text(
                     text = metaParts.joinToString(" · "),
@@ -231,6 +233,7 @@ fun TodoScreen(appGraph: AppGraph) {
 
     var selectedCategory by remember { mutableStateOf("全部") }
     var showAddDialog by remember { mutableStateOf(false) }
+    var showDidaDialog by remember { mutableStateOf(false) }
 
     var isParsingPhoto by remember { mutableStateOf(false) }
     var draftTitle by remember { mutableStateOf("") }
@@ -282,6 +285,9 @@ fun TodoScreen(appGraph: AppGraph) {
             TopAppBar(
                 title = { Text("智能待办", fontWeight = FontWeight.Bold, fontSize = 20.sp) },
                 actions = {
+                    IconButton(onClick = { showDidaDialog = true }) {
+                        Icon(Icons.Rounded.Sync, contentDescription = "滴答清单同步")
+                    }
                     IconButton(onClick = {
                         parseError = null
                         draftTitle = ""
@@ -344,14 +350,12 @@ fun TodoScreen(appGraph: AppGraph) {
                             showDelete = true,
                             onToggle = { checked ->
                                 coroutineScope.launch {
-                                    appGraph.todoDao.updateTodo(item.copy(isCompleted = checked))
-                                    appGraph.notifyWidgetsUpdated()
+                                    appGraph.didaSyncRepo.toggleComplete(item, checked)
                                 }
                             },
                             onDelete = {
                                 coroutineScope.launch {
-                                    appGraph.todoDao.deleteTodo(item.id)
-                                    appGraph.notifyWidgetsUpdated()
+                                    appGraph.didaSyncRepo.deleteTodo(item)
                                 }
                             },
                         )
@@ -375,7 +379,7 @@ fun TodoScreen(appGraph: AppGraph) {
                 onContentChange = { draftContent = it },
                 onConfirm = {
                     coroutineScope.launch {
-                        appGraph.todoDao.insertTodo(
+                        appGraph.didaSyncRepo.addTodo(
                             TodoItem(
                                 title = draftTitle.trim(),
                                 content = draftContent.trim(),
@@ -384,11 +388,17 @@ fun TodoScreen(appGraph: AppGraph) {
                                 source = draftSource,
                             ),
                         )
-                        appGraph.notifyWidgetsUpdated()
                         showAddDialog = false
                     }
                 },
                 onDismiss = { showAddDialog = false },
+            )
+        }
+
+        if (showDidaDialog) {
+            DidaLoginDialog(
+                appGraph = appGraph,
+                onDismiss = { showDidaDialog = false },
             )
         }
     }

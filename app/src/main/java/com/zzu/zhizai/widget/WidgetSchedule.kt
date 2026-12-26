@@ -68,6 +68,18 @@ internal object WidgetSchedule {
         val emptyMessage: String?,
     )
 
+    data class TodayClassesPlan(
+        val rolledToTomorrow: Boolean,
+        val leftDate: LocalDate,
+        val rightDate: LocalDate,
+        val leftHeader: String,
+        val leftFooter: String,
+        val leftCourses: List<Course>,
+        val rightHeader: String,
+        val rightFooter: String,
+        val rightCourses: List<Course>,
+    )
+
     data class TodoWidgetPlan(
         val showingTomorrow: Boolean,
         val headerText: String,
@@ -143,6 +155,7 @@ internal object WidgetSchedule {
         tomorrowCourses: List<Course>,
         nowTime: LocalTime,
         sectionTimeProvider: (Int) -> Pair<LocalTime, LocalTime>,
+        tomorrowWeek: Int = currentWeek,
     ): NextClassPlan {
         if (visualState == SyncVisualState.UNSYNCED) {
             return NextClassPlan(
@@ -203,7 +216,7 @@ internal object WidgetSchedule {
                 }
                 NextClassPlan(
                     visualState = SyncVisualState.ACTIVE,
-                    headerText = "明日预告 · 第 $currentWeek 周",
+                    headerText = "明日预告 · 第 $tomorrowWeek 周",
                     remainingCount = sortedTomorrow.size,
                     focusedCourse = first,
                     focusedRange = formatRange(first, sectionTimeProvider),
@@ -346,6 +359,58 @@ internal object WidgetSchedule {
         if (tsMillis <= 0L) return "尚未同步"
         val hm = Instant.ofEpochMilli(tsMillis).atZone(zone).toLocalTime().format(HM_FMT)
         return "$hm 更新"
+    }
+
+    /**
+     * 计算 4×2「今明课表」双列展示方案：
+     * 今日仍有未下课课程时展示「今天 | 明天」；今日全部结课或无课时自动顺延展示「明天 | 后天」。
+     */
+    fun todayClassesPlan(
+        today: LocalDate,
+        todayCourses: List<Course>,
+        tomorrowCourses: List<Course>,
+        dayAfterTomorrowCourses: List<Course>,
+        nowTime: LocalTime,
+        sectionTimeProvider: (Int) -> Pair<LocalTime, LocalTime>,
+    ): TodayClassesPlan {
+        val tomorrow = today.plusDays(1)
+        val dayAfterTomorrow = today.plusDays(2)
+        val remainingToday = filterRemainingToday(todayCourses, nowTime, sectionTimeProvider)
+        val sortedTomorrow = tomorrowCourses.sortedBy { it.startSection }
+        val sortedDayAfter = dayAfterTomorrowCourses.sortedBy { it.startSection }
+
+        return if (remainingToday.isNotEmpty()) {
+            TodayClassesPlan(
+                rolledToTomorrow = false,
+                leftDate = today,
+                rightDate = tomorrow,
+                leftHeader = "今天 ${shortDate(today)} 周${shortWeekdayChar(today.dayOfWeek.value)}",
+                leftFooter = "剩余 ${remainingToday.size} 节",
+                leftCourses = remainingToday,
+                rightHeader = "明天 ${shortDate(tomorrow)} 周${shortWeekdayChar(tomorrow.dayOfWeek.value)}",
+                rightFooter = if (sortedTomorrow.isNotEmpty()) "共有 ${sortedTomorrow.size} 节" else "无课",
+                rightCourses = sortedTomorrow,
+            )
+        } else {
+            val todayFinished = todayCourses.isNotEmpty()
+            val leftFooter = when {
+                todayFinished && sortedTomorrow.isNotEmpty() -> "今日已完 · 共${sortedTomorrow.size}节"
+                todayFinished -> "今日已完 · 无课"
+                sortedTomorrow.isNotEmpty() -> "共有 ${sortedTomorrow.size} 节"
+                else -> "无课"
+            }
+            TodayClassesPlan(
+                rolledToTomorrow = true,
+                leftDate = tomorrow,
+                rightDate = dayAfterTomorrow,
+                leftHeader = "明天 ${shortDate(tomorrow)} 周${shortWeekdayChar(tomorrow.dayOfWeek.value)}",
+                leftFooter = leftFooter,
+                leftCourses = sortedTomorrow,
+                rightHeader = "后天 ${shortDate(dayAfterTomorrow)} 周${shortWeekdayChar(dayAfterTomorrow.dayOfWeek.value)}",
+                rightFooter = if (sortedDayAfter.isNotEmpty()) "共有 ${sortedDayAfter.size} 节" else "无课",
+                rightCourses = sortedDayAfter,
+            )
+        }
     }
 
     /**

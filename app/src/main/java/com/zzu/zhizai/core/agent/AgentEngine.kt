@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -61,8 +62,16 @@ class AgentEngine(
     private val _pendingReminder = MutableStateFlow<String?>(null)
     val pendingReminder: StateFlow<String?> = _pendingReminder
 
+    /** DSH 创造模式开关：开启后提示 AI 优先调用 plugin_creator 现场创造并热加载插件 */
+    private val _creativeMode = MutableStateFlow(false)
+    val creativeMode: StateFlow<Boolean> = _creativeMode.asStateFlow()
+
     @Volatile
     private var windowVisible: Boolean = false
+
+    fun setCreativeMode(enabled: Boolean) {
+        _creativeMode.value = enabled
+    }
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -222,6 +231,9 @@ class AgentEngine(
             _events.emit(AgentEvent.StatusUpdate("正在整合工具数据..."))
             if (round == MAX_TOOL_ROUNDS - 1) {
                 currentTurnTools = null
+            } else {
+                // 每一轮工具执行后动态刷新工具清单，使 Round 0 创造的新插件在 Round 1 立即可用
+                currentTurnTools = pluginRegistry.exportToolsDefinition()
             }
         }
 
@@ -263,6 +275,20 @@ class AgentEngine(
             .joinToString("、") { "${it.name} (`${it.id}`)" }
             .ifEmpty { "当前插件中心未启用工具，请提示用户在「我的 -> 智友插件中心」开启所需插件" }
 
+        val creativeInstruction = if (_creativeMode.value) {
+            """
+
+            【DSH 创造模式已开启】：
+            你当前处于“创造模式”，可以现场为用户创造真正可复用的端侧插件！
+            - 若用户想新增工具/计算器/倒计时/打卡本/网页查询/校园工作流，请优先调用 `plugin_creator`（`action="create"`）将其热注册进 `PluginRegistry`；
+            - 四种安全引擎：`FORMULA_CALC`（安全数学表达式 + `days_until('YYYY-MM-DD')`）、`LOCAL_NOTE_KV`（本地持久化记录/打卡本）、`HTTP_WEB`（仅限 HTTPS 或 `*.zzu.edu.cn`）、`PROMPT_WORKFLOW`（校园场景模板）；
+            - 创建成功后，如果用户同时给出了测试输入，请立即在下一轮调用刚创建的新插件演示效果；
+            - 用清晰简洁的 Markdown 告知用户新插件 ID、使用方法及可在「我的 → 智友插件中心」随时管理或删除。
+            """.trimIndent()
+        } else {
+            ""
+        }
+
         val prompt = """
             你是《智在郑大》（ZhizaiZZU）移动端专属的智能校园伙伴“智友”。
             你的使命是服务郑州大学在校学生，提供高效、省心、有温度的校园学习生活陪伴。
@@ -277,7 +303,7 @@ class AgentEngine(
             1. 充分利用已启用的端侧插件（${pluginRegistry.getEnabledPlugins().joinToString(" / ") { it.id }.ifEmpty { "暂无" }}）。需要真实数据时必须先调工具，绝不臆造。
             2. 语言风格：专业亲切、条理清晰，简洁干练，宿舍电费单位务必使用“度 (kWh)”而非元。
             3. 主动式服务：如果学生询问明天的安排，可顺便主动建议或帮其计算最佳早起闹钟；电费低于 10 度或欠费时主动预警。
-            4. 隐私安全：软件为端侧闭环运行，账号凭据只保存在手机本地，绝不泄露给外部模型。
+            4. 隐私安全：软件为端侧闭环运行，账号凭据只保存在手机本地，绝不泄露给外部模型。$creativeInstruction
         """.trimIndent()
 
         return AgentMessage(role = "system", content = prompt)

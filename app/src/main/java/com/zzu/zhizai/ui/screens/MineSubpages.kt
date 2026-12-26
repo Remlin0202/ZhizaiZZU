@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Extension
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -96,8 +98,12 @@ import com.zzu.zhizai.core.agent.AgentMessage
 import com.zzu.zhizai.core.agent.LlmProtocol
 import com.zzu.zhizai.core.agent.LlmProviderCatalog
 import com.zzu.zhizai.core.plugin.CampusPlugin
+import com.zzu.zhizai.core.plugin.CustomPluginSpec
+import com.zzu.zhizai.core.plugin.PluginCreatorPlugin
 import com.zzu.zhizai.ui.components.DockLayoutMode
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 /** 「我的」二级详情页路由枚举 */
 enum class MineSubpage(val title: String, val subtitle: String) {
@@ -114,6 +120,7 @@ fun MineSubpageHost(
     reserveTopOrbSpace: Boolean = false,
     onBack: () -> Unit,
     onTryPlugin: (String) -> Unit,
+    onLaunchCreativeMode: (String) -> Unit = onTryPlugin,
     onReplayOnboarding: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -163,7 +170,11 @@ fun MineSubpageHost(
         HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.65f))
 
         when (subpage) {
-            MineSubpage.PLUGINS -> PluginHubSubpage(appGraph = appGraph, onTryPlugin = onTryPlugin)
+            MineSubpage.PLUGINS -> PluginHubSubpage(
+                appGraph = appGraph,
+                onTryPlugin = onTryPlugin,
+                onLaunchCreativeMode = onLaunchCreativeMode,
+            )
             MineSubpage.LLM -> LlmConfigSubpage(appGraph = appGraph)
             MineSubpage.PROFILE -> ProfileAndDormSubpage(appGraph = appGraph)
             MineSubpage.APPEARANCE -> AppearanceSubpage(
@@ -174,15 +185,30 @@ fun MineSubpageHost(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PluginHubSubpage(
     appGraph: AppGraph,
     onTryPlugin: (String) -> Unit,
+    onLaunchCreativeMode: (String) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
-    val plugins = remember(appGraph) { appGraph.pluginRegistry.getAllPlugins() }
+    val plugins by appGraph.pluginRegistry.pluginsFlow.collectAsStateWithLifecycle()
+    val customSpecs by appGraph.dynamicPluginRepo.specsFlow.collectAsStateWithLifecycle()
+    val customSpecMap = remember(customSpecs) { customSpecs.associateBy { it.id } }
     val enabledCount = plugins.count { it.id !in uiPrefs.disabledPluginIds }
+
+    var ideaInput by remember { mutableStateOf("") }
+    var inspectingSpec by remember { mutableStateOf<CustomPluginSpec?>(null) }
+    val prettyJson = remember { Json { prettyPrint = true; encodeDefaults = true } }
+    val creativeIdeas = remember {
+        listOf(
+            "绩点计算器" to "请帮我创造一个郑大绩点计算插件，输入百分制成绩和学分即可计算绩点。",
+            "考试倒计时" to "请帮我创造一个倒计时插件，输入目标日期 YYYY-MM-DD 即可算出剩余天数。",
+            "每日学习打卡" to "请帮我创造一个本地学习打卡记录插件，支持添加、查看和删除打卡记录。",
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -232,13 +258,95 @@ private fun PluginHubSubpage(
             }
         }
 
+        // DSH 创造模式工坊卡片
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = scheme.secondaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = scheme.onSecondaryContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "DSH 创造模式 · AI 自造插件",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = scheme.onSecondaryContainer,
+                            )
+                            Text(
+                                text = "用一句话描述想要的校园小工具，智友将现场生成并热加载进插件中心。",
+                                fontSize = 11.5.sp,
+                                color = scheme.onSecondaryContainer.copy(alpha = 0.82f),
+                            )
+                        }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        creativeIdeas.forEach { (label, prompt) ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { onLaunchCreativeMode(prompt) },
+                                label = { Text("✨ $label", fontSize = 11.5.sp) },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = ideaInput,
+                            onValueChange = { ideaInput = it },
+                            placeholder = { Text("如：帮我做个背单词打卡本插件", fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            enabled = ideaInput.isNotBlank(),
+                            onClick = {
+                                val text = ideaInput.trim()
+                                ideaInput = ""
+                                onLaunchCreativeMode("请用创造模式帮我新建一个端侧插件：$text")
+                            },
+                        ) {
+                            Text("创造", fontSize = 12.5.sp)
+                        }
+                    }
+                }
+            }
+        }
+
         items(plugins, key = { it.id }) { plugin ->
             val enabled = plugin.id !in uiPrefs.disabledPluginIds
+            val customSpec = customSpecMap[plugin.id]
             PluginCard(
                 plugin = plugin,
                 enabled = enabled,
+                customSpec = customSpec,
                 onToggle = { checked -> appGraph.prefsStore.setPluginEnabled(plugin.id, checked) },
-                onTry = { onTryPlugin(samplePromptForPlugin(plugin.id)) },
+                onInspect = { customSpec?.let { inspectingSpec = it } },
+                onDelete = {
+                    if (customSpec != null) {
+                        appGraph.dynamicPluginRepo.deleteAndUnregister(customSpec.id, appGraph.pluginRegistry)
+                    }
+                },
+                onTry = {
+                    val prompt = customSpec?.samplePrompt?.takeIf { it.isNotBlank() }
+                        ?: samplePromptForPlugin(plugin.id)
+                    if (plugin.id == PluginCreatorPlugin.ID) {
+                        onLaunchCreativeMode(prompt)
+                    } else {
+                        onTryPlugin(prompt)
+                    }
+                },
             )
         }
 
@@ -256,7 +364,7 @@ private fun PluginHubSubpage(
                         color = scheme.onSurface,
                     )
                     Text(
-                        text = "所有能力均以 Kotlin 纯端侧声明式 JSON Schema 注册到 PluginRegistry，无需自建中转服务器即可随开关热插拔到「智友」上下文。",
+                        text = "所有能力均以 Kotlin 纯端侧声明式 JSON Schema 注册到 PluginRegistry，支持内置插件与 AI 创造模式插件免重启热插拔。",
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp,
                         color = scheme.onSurfaceVariant,
@@ -273,13 +381,34 @@ private fun PluginHubSubpage(
             )
         }
     }
+
+    inspectingSpec?.let { spec ->
+        AlertDialog(
+            onDismissRequest = { inspectingSpec = null },
+            title = { Text("AI 创造插件定义 · ${spec.name}") },
+            text = {
+                Text(
+                    text = prettyJson.encodeToString(spec),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    lineHeight = 15.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { inspectingSpec = null }) { Text("关闭") }
+            },
+        )
+    }
 }
 
 @Composable
 private fun PluginCard(
     plugin: CampusPlugin,
     enabled: Boolean,
+    customSpec: CustomPluginSpec? = null,
     onToggle: (Boolean) -> Unit,
+    onInspect: () -> Unit = {},
+    onDelete: () -> Unit = {},
     onTry: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -306,14 +435,30 @@ private fun PluginCard(
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = plugin.name,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (enabled) scheme.onSurface else scheme.onSurfaceVariant,
+                        )
+                        if (customSpec != null) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = scheme.primaryContainer,
+                            ) {
+                                Text(
+                                    text = "AI 创造",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = scheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
+                    }
                     Text(
-                        text = plugin.name,
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (enabled) scheme.onSurface else scheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = plugin.id,
+                        text = if (customSpec != null) "${plugin.id} · ${customSpec.kind.label}" else plugin.id,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         color = scheme.onSurfaceVariant,
@@ -332,7 +477,22 @@ private fun PluginCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (customSpec != null) {
+                    TextButton(onClick = onInspect) {
+                        Text("查看定义", fontSize = 11.5.sp)
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Rounded.DeleteOutline,
+                            contentDescription = "删除插件",
+                            tint = scheme.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = if (enabled) scheme.primaryContainer else scheme.surfaceVariant,
@@ -1365,6 +1525,15 @@ private fun AppearanceSubpage(
 
                     HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.6f))
 
+                    SettingToggleRow(
+                        title = "预见式返回手势动画",
+                        subtitle = "侧滑返回时实时缩放卡片并透出底层页面；在「今日」首页侧滑可预览回桌面",
+                        checked = uiPrefs.predictiveBackEnabled,
+                        onCheckedChange = { appGraph.prefsStore.setPredictiveBackEnabled(it) },
+                    )
+
+                    HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.6f))
+
                     Text(
                         text = "悬浮导航 Dock 停靠位置（长按或轻点胶囊 ⇄ 可随时快切）",
                         fontSize = 13.5.sp,
@@ -1623,5 +1792,6 @@ private fun samplePromptForPlugin(id: String): String = when (id) {
     "manage_todo" -> "列出我目前所有未完成待办事项，按截止紧急程度排序"
     "query_dorm_electricity" -> "查一下我宿舍当前的照明与空调电费余额，以及预计还能用几天"
     "campus_radar" -> "用官网资讯雷达查一下近期和我专业匹配的学科竞赛通知"
+    PluginCreatorPlugin.ID -> "请帮我创造一个郑大绩点计算插件，输入百分制成绩和学分即可计算绩点。"
     else -> "介绍一下你当前启用的校园工具插件"
 }

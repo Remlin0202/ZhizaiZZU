@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VpnKey
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zzu.zhizai.core.AppGraph
 import com.zzu.zhizai.core.agent.AgentMessage
+import com.zzu.zhizai.core.plugin.CustomPluginSpec
 import com.zzu.zhizai.data.model.CampusNews
 import com.zzu.zhizai.data.model.Course
 import com.zzu.zhizai.data.model.DormElectricity
@@ -96,6 +98,7 @@ fun ChatConversationPane(
     val isThinking by agentEngine.isThinking.collectAsStateWithLifecycle()
     val currentStatus by agentEngine.statusText.collectAsStateWithLifecycle()
     val latestUiPayload by agentEngine.latestUiPayload.collectAsStateWithLifecycle()
+    val creativeMode by agentEngine.creativeMode.collectAsStateWithLifecycle()
     val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
     val apiConfigured by appGraph.llmClient.isConfiguredFlow.collectAsStateWithLifecycle()
 
@@ -129,15 +132,24 @@ fun ChatConversationPane(
         }
     }
 
-    val quickChips = remember(uiPrefs.disabledPluginIds) {
-        val list = mutableListOf<String>()
-        if ("set_adaptive_alarm" !in uiPrefs.disabledPluginIds) list += "明早闹钟设几点？"
-        if ("query_empty_classrooms" !in uiPrefs.disabledPluginIds) list += "主校区空教室"
-        if ("query_dorm_electricity" !in uiPrefs.disabledPluginIds) list += "宿舍电量与校园卡"
-        if ("query_schedule" !in uiPrefs.disabledPluginIds) list += "明天课表"
-        if ("campus_radar" !in uiPrefs.disabledPluginIds) list += "高匹配竞赛通知"
-        if ("manage_todo" !in uiPrefs.disabledPluginIds) list += "整理未完成待办"
-        if (list.isEmpty()) listOf("你有哪些能力？") else list
+    val quickChips = remember(uiPrefs.disabledPluginIds, creativeMode) {
+        if (creativeMode) {
+            listOf(
+                "创造一个郑大绩点计算插件",
+                "创造一个四六级倒计时插件",
+                "创造一个每日学习打卡插件",
+                "创造一个考试周复习计划工作流",
+            )
+        } else {
+            val list = mutableListOf<String>()
+            if ("set_adaptive_alarm" !in uiPrefs.disabledPluginIds) list += "明早闹钟设几点？"
+            if ("query_empty_classrooms" !in uiPrefs.disabledPluginIds) list += "主校区空教室"
+            if ("query_dorm_electricity" !in uiPrefs.disabledPluginIds) list += "宿舍电量与校园卡"
+            if ("query_schedule" !in uiPrefs.disabledPluginIds) list += "明天课表"
+            if ("campus_radar" !in uiPrefs.disabledPluginIds) list += "高匹配竞赛通知"
+            if ("manage_todo" !in uiPrefs.disabledPluginIds) list += "整理未完成待办"
+            if (list.isEmpty()) listOf("你有哪些能力？") else list
+        }
     }
 
     fun send(text: String) {
@@ -263,7 +275,38 @@ fun ChatConversationPane(
                 modifier = Modifier.padding(vertical = 4.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                item {
+                    SuggestionChip(
+                        onClick = { agentEngine.setCreativeMode(!creativeMode) },
+                        icon = {
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = if (creativeMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (creativeMode) "创造模式 ON" else "创造模式",
+                                fontSize = 11.5.sp,
+                                fontWeight = if (creativeMode) FontWeight.Bold else FontWeight.Medium,
+                                color = if (creativeMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        border = null,
+                        colors = SuggestionChipDefaults.suggestionChipColors(
+                            containerColor = if (creativeMode) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            },
+                        ),
+                        modifier = Modifier.height(30.dp),
+                    )
+                }
                 items(quickChips) { chipText ->
                     SuggestionChip(
                         onClick = { send(chipText) },
@@ -419,6 +462,41 @@ private fun GenerativeUiCard(payload: Any) {
                             Text("• ${r.name} (${r.buildingName} · ${r.seats}座)", fontSize = 12.5.sp)
                         }
                     }
+                }
+            }
+        }
+
+        is CustomPluginSpec -> {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "已创造并热加载插件：${payload.name}",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                    Text(
+                        text = "${payload.id} · ${payload.kind.label}",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                    )
+                    Text(
+                        text = payload.description,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
                 }
             }
         }

@@ -36,6 +36,7 @@ class UnifiedTimelineWidget : BaseCampusWidgetProvider() {
             !appGraph.courseRepo.isUsingSampleData()
         val syncState = WidgetSchedule.resolveScheduleState(scheduleSynced, meta, today)
         val currentWeek = appGraph.courseRepo.currentTeachingWeek(today)
+        val tomorrowWeek = appGraph.courseRepo.currentTeachingWeek(tomorrow)
 
         val todayCourses = if (syncState == WidgetSchedule.SyncVisualState.ACTIVE) {
             appGraph.courseRepo.getCoursesForDate(today)
@@ -62,7 +63,7 @@ class UnifiedTimelineWidget : BaseCampusWidgetProvider() {
         val todoPlan = WidgetSchedule.todoPlanForWidget(allTodos, today = today)
 
         val weekBadge = when (syncState) {
-            WidgetSchedule.SyncVisualState.ACTIVE -> "第 $currentWeek 周"
+            WidgetSchedule.SyncVisualState.ACTIVE -> "第 ${if (schedulePlan.showingTomorrow) tomorrowWeek else currentWeek} 周"
             WidgetSchedule.SyncVisualState.VACATION -> "假期中"
             WidgetSchedule.SyncVisualState.UNSYNCED -> "未同步"
         }

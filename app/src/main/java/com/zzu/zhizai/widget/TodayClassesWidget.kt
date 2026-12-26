@@ -27,6 +27,7 @@ class TodayClassesWidget : BaseCampusWidgetProvider() {
     ) {
         val today = LocalDate.now()
         val tomorrow = today.plusDays(1)
+        val dayAfterTomorrow = today.plusDays(2)
         val nowTime = LocalTime.now()
         val palette = WidgetStyle.palette(context)
 
@@ -34,7 +35,6 @@ class TodayClassesWidget : BaseCampusWidgetProvider() {
         val scheduleSynced = appGraph.prefsStore.lastScheduleSyncAt > 0L ||
             !appGraph.courseRepo.isUsingSampleData()
         val syncState = WidgetSchedule.resolveScheduleState(scheduleSynced, meta, today)
-        val currentWeek = appGraph.courseRepo.currentTeachingWeek(today)
 
         val todayCourses = if (syncState == WidgetSchedule.SyncVisualState.ACTIVE) {
             appGraph.courseRepo.getCoursesForDate(today)
@@ -42,16 +42,26 @@ class TodayClassesWidget : BaseCampusWidgetProvider() {
             emptyList()
         }
         val tomorrowCourses = if (syncState == WidgetSchedule.SyncVisualState.ACTIVE) {
-            appGraph.courseRepo.getCoursesForDate(tomorrow).sortedBy { it.startSection }
+            appGraph.courseRepo.getCoursesForDate(tomorrow)
+        } else {
+            emptyList()
+        }
+        val dayAfterTomorrowCourses = if (syncState == WidgetSchedule.SyncVisualState.ACTIVE) {
+            appGraph.courseRepo.getCoursesForDate(dayAfterTomorrow)
         } else {
             emptyList()
         }
 
         val sectionTime = loadSectionTimes(appGraph)
-        val remainingToday = WidgetSchedule.filterRemainingToday(todayCourses, nowTime, sectionTime)
-
-        val todayHeaderText = "今天 ${WidgetSchedule.shortDate(today)} 周${WidgetSchedule.shortWeekdayChar(today.dayOfWeek.value)}"
-        val tomorrowHeaderText = "明天 ${WidgetSchedule.shortDate(tomorrow)} 周${WidgetSchedule.shortWeekdayChar(tomorrow.dayOfWeek.value)}"
+        val plan = WidgetSchedule.todayClassesPlan(
+            today = today,
+            todayCourses = todayCourses,
+            tomorrowCourses = tomorrowCourses,
+            dayAfterTomorrowCourses = dayAfterTomorrowCourses,
+            nowTime = nowTime,
+            sectionTimeProvider = sectionTime,
+        )
+        val displayWeek = appGraph.courseRepo.currentTeachingWeek(plan.leftDate)
 
         for (appWidgetId in appWidgetIds) {
             val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
@@ -105,17 +115,11 @@ class TodayClassesWidget : BaseCampusWidgetProvider() {
 
                 WidgetSchedule.SyncVisualState.ACTIVE -> {
                     views.setViewVisibility(R.id.container_overlay, View.GONE)
-                    views.setTextViewText(R.id.week, "第 $currentWeek 周")
-                    views.setTextViewText(R.id.today_header, todayHeaderText)
-                    views.setTextViewText(
-                        R.id.today_footer,
-                        if (remainingToday.isNotEmpty()) "剩余 ${remainingToday.size} 节" else "已结课",
-                    )
-                    views.setTextViewText(R.id.tomorrow_header, tomorrowHeaderText)
-                    views.setTextViewText(
-                        R.id.tomorrow_footer,
-                        if (tomorrowCourses.isNotEmpty()) "共有 ${tomorrowCourses.size} 节" else "无课",
-                    )
+                    views.setTextViewText(R.id.week, "第 $displayWeek 周")
+                    views.setTextViewText(R.id.today_header, plan.leftHeader)
+                    views.setTextViewText(R.id.today_footer, plan.leftFooter)
+                    views.setTextViewText(R.id.tomorrow_header, plan.rightHeader)
+                    views.setTextViewText(R.id.tomorrow_footer, plan.rightFooter)
 
                     val availPx = TypedValue.applyDimension(
                         TypedValue.COMPLEX_UNIT_DIP,
@@ -129,7 +133,7 @@ class TodayClassesWidget : BaseCampusWidgetProvider() {
                         parentViews = views,
                         containerId = R.id.today_rows,
                         emptyId = R.id.today_empty,
-                        courses = remainingToday.take(maxRows),
+                        courses = plan.leftCourses.take(maxRows),
                         palette = palette,
                         sectionTime = sectionTime,
                         rowMinHeightPx = rowMinHeightPx,
@@ -139,7 +143,7 @@ class TodayClassesWidget : BaseCampusWidgetProvider() {
                         parentViews = views,
                         containerId = R.id.tomorrow_rows,
                         emptyId = R.id.tomorrow_empty,
-                        courses = tomorrowCourses.take(maxRows),
+                        courses = plan.rightCourses.take(maxRows),
                         palette = palette,
                         sectionTime = sectionTime,
                         rowMinHeightPx = rowMinHeightPx,

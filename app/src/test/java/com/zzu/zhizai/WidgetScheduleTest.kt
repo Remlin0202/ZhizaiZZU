@@ -213,4 +213,70 @@ class WidgetScheduleTest {
         assertTrue(allClearPlan.items.isEmpty())
         assertTrue(allClearPlan.emptyMessage?.contains("今日待办已清零") == true)
     }
+
+    @Test
+    fun `todayClassesPlan rolls to tomorrow and dayAfterTomorrow when today finishes or has no classes`() {
+        val sunday = LocalDate.of(2026, 11, 22)
+        val monday = sunday.plusDays(1)
+        val tuesday = sunday.plusDays(2)
+
+        val sunCourse = Course(name = "体育", location = "操场", dayOfWeek = 7, startSection = 1, endSection = 2)
+        val monCourse = Course(name = "高数", location = "南3 101", dayOfWeek = 1, startSection = 1, endSection = 2)
+        val tueCourse = Course(name = "离散数学", location = "中2414", dayOfWeek = 2, startSection = 3, endSection = 4)
+
+        val active = WidgetSchedule.todayClassesPlan(
+            today = sunday,
+            todayCourses = listOf(sunCourse),
+            tomorrowCourses = listOf(monCourse),
+            dayAfterTomorrowCourses = listOf(tueCourse),
+            nowTime = LocalTime.of(8, 30),
+            sectionTimeProvider = ::sectionTimes,
+        )
+        assertEquals(false, active.rolledToTomorrow)
+        assertEquals(sunday, active.leftDate)
+        assertEquals(monday, active.rightDate)
+        assertTrue(active.leftHeader.startsWith("今天"))
+        assertEquals("体育", active.leftCourses.single().name)
+        assertEquals("高数", active.rightCourses.single().name)
+
+        val finished = WidgetSchedule.todayClassesPlan(
+            today = sunday,
+            todayCourses = listOf(sunCourse),
+            tomorrowCourses = listOf(monCourse),
+            dayAfterTomorrowCourses = listOf(tueCourse),
+            nowTime = LocalTime.of(21, 0),
+            sectionTimeProvider = ::sectionTimes,
+        )
+        assertEquals(true, finished.rolledToTomorrow)
+        assertEquals(monday, finished.leftDate)
+        assertEquals(tuesday, finished.rightDate)
+        assertTrue(finished.leftHeader.startsWith("明天"))
+        assertTrue(finished.leftFooter.contains("今日已完"))
+        assertEquals("高数", finished.leftCourses.single().name)
+        assertTrue(finished.rightHeader.startsWith("后天"))
+        assertEquals("离散数学", finished.rightCourses.single().name)
+
+        val noClassToday = WidgetSchedule.todayClassesPlan(
+            today = sunday,
+            todayCourses = emptyList(),
+            tomorrowCourses = listOf(monCourse),
+            dayAfterTomorrowCourses = emptyList(),
+            nowTime = LocalTime.of(10, 0),
+            sectionTimeProvider = ::sectionTimes,
+        )
+        assertEquals(true, noClassToday.rolledToTomorrow)
+        assertEquals("共有 1 节", noClassToday.leftFooter)
+        assertEquals("无课", noClassToday.rightFooter)
+
+        val nextPlan = WidgetSchedule.nextClassPlan(
+            visualState = WidgetSchedule.SyncVisualState.ACTIVE,
+            currentWeek = 11,
+            todayCourses = listOf(sunCourse),
+            tomorrowCourses = listOf(monCourse),
+            nowTime = LocalTime.of(21, 0),
+            sectionTimeProvider = ::sectionTimes,
+            tomorrowWeek = 12,
+        )
+        assertEquals("明日预告 · 第 12 周", nextPlan.headerText)
+    }
 }

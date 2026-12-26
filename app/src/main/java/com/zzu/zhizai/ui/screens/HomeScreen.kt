@@ -111,6 +111,7 @@ fun HomeScreen(
     val authStatus by appGraph.authRepo.statusFlow.collectAsStateWithLifecycle()
     val profile by appGraph.userProfile.collectAsStateWithLifecycle()
     val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
+    val didaStatus by appGraph.didaSyncRepo.statusFlow.collectAsStateWithLifecycle()
     val allTodos by appGraph.todoDao.getAllTodosFlow().collectAsState(initial = emptyList())
 
     val today = remember { LocalDate.now() }
@@ -133,6 +134,7 @@ fun HomeScreen(
     var isUsingSample by remember { mutableStateOf(true) }
     var isSyncing by remember { mutableStateOf(false) }
     var showLoginDialog by remember { mutableStateOf(false) }
+    var showDidaDialog by remember { mutableStateOf(false) }
 
     // 截图识图 / 新增待办草稿状态
     var showTodoDialog by remember { mutableStateOf(false) }
@@ -339,6 +341,9 @@ fun HomeScreen(
                     TodoQuickHeader(
                         pendingCount = pendingTodos.size,
                         isParsingPhoto = isParsingPhoto,
+                        didaConnected = didaStatus.connected,
+                        didaSyncing = didaStatus.isSyncing,
+                        onOpenDida = { showDidaDialog = true },
                         onPickScreenshot = {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -368,8 +373,7 @@ fun HomeScreen(
                             showDelete = false,
                             onToggle = { checked ->
                                 scope.launch {
-                                    appGraph.todoDao.updateTodo(item.copy(isCompleted = checked))
-                                    appGraph.notifyWidgetsUpdated()
+                                    appGraph.didaSyncRepo.toggleComplete(item, checked)
                                 }
                             },
                             onDelete = {},
@@ -415,6 +419,9 @@ fun HomeScreen(
                         TodoQuickHeader(
                             pendingCount = pendingTodos.size,
                             isParsingPhoto = isParsingPhoto,
+                            didaConnected = didaStatus.connected,
+                            didaSyncing = didaStatus.isSyncing,
+                            onOpenDida = { showDidaDialog = true },
                             onPickScreenshot = {
                                 photoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -450,14 +457,12 @@ fun HomeScreen(
                             showDelete = true,
                             onToggle = { checked ->
                                 scope.launch {
-                                    appGraph.todoDao.updateTodo(item.copy(isCompleted = checked))
-                                    appGraph.notifyWidgetsUpdated()
+                                    appGraph.didaSyncRepo.toggleComplete(item, checked)
                                 }
                             },
                             onDelete = {
                                 scope.launch {
-                                    appGraph.todoDao.deleteTodo(item.id)
-                                    appGraph.notifyWidgetsUpdated()
+                                    appGraph.didaSyncRepo.deleteTodo(item)
                                 }
                             },
                         )
@@ -548,7 +553,7 @@ fun HomeScreen(
             onContentChange = { draftContent = it },
             onConfirm = {
                 scope.launch {
-                    appGraph.todoDao.insertTodo(
+                    appGraph.didaSyncRepo.addTodo(
                         TodoItem(
                             title = draftTitle.trim(),
                             content = draftContent.trim(),
@@ -557,11 +562,17 @@ fun HomeScreen(
                             source = draftSource,
                         ),
                     )
-                    appGraph.notifyWidgetsUpdated()
                     showTodoDialog = false
                 }
             },
             onDismiss = { showTodoDialog = false },
+        )
+    }
+
+    if (showDidaDialog) {
+        DidaLoginDialog(
+            appGraph = appGraph,
+            onDismiss = { showDidaDialog = false },
         )
     }
 }
@@ -1014,6 +1025,9 @@ private fun TodayCourseCard(
 private fun TodoQuickHeader(
     pendingCount: Int,
     isParsingPhoto: Boolean,
+    didaConnected: Boolean = false,
+    didaSyncing: Boolean = false,
+    onOpenDida: () -> Unit = {},
     onPickScreenshot: () -> Unit,
     onAddManual: () -> Unit,
 ) {
@@ -1032,6 +1046,30 @@ private fun TodoQuickHeader(
             color = scheme.onBackground,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (didaConnected) scheme.secondaryContainer else scheme.surfaceVariant,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onOpenDida),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (didaSyncing) {
+                        CircularProgressIndicator(modifier = Modifier.size(11.dp), strokeWidth = 1.6.dp)
+                        Spacer(Modifier.width(3.dp))
+                    }
+                    Text(
+                        text = if (didaConnected) "滴答✓" else "滴答",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (didaConnected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                    )
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = scheme.primaryContainer,

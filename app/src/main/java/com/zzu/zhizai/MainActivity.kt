@@ -39,6 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.zzu.zhizai.core.AppGraph
 import com.zzu.zhizai.ui.assistant.AssistantBallOverlay
 import com.zzu.zhizai.ui.assistant.MorphAssistantWindow
@@ -65,6 +68,7 @@ import com.zzu.zhizai.ui.screens.SettingsScreen
 import com.zzu.zhizai.ui.theme.ZhizaiTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 
 internal data class PredictiveBackVisual(
     val scale: Float,
@@ -72,9 +76,12 @@ internal data class PredictiveBackVisual(
     val translationXFactor: Float,
     val translationY: Float,
     val alpha: Float,
+    val pivotX: Float = 0.5f,
+    val underlayScale: Float = 1f,
+    val scrimAlpha: Float = 0f,
 )
 
-/** 将 Android 14+ 边缘返回进度映射为跟手缩放/圆角/位移参数 */
+/** 将 Android 14+/15 边缘返回进度映射为跟手缩放/圆角/位移及底层透出参数 */
 internal fun computePredictiveBackVisual(
     progress: Float,
     swipeFromRight: Boolean,
@@ -82,16 +89,19 @@ internal fun computePredictiveBackVisual(
     isOverlay: Boolean = true,
 ): PredictiveBackVisual {
     val p = progress.coerceIn(0f, 1f)
-    val minScale = if (isOverlay) 0.86f else 0.92f
-    val maxCorner = if (isOverlay) 28f else 22f
+    val minScale = if (isOverlay) 0.84f else 0.86f
+    val maxCorner = 28f
     val dir = if (swipeFromRight) -1f else 1f
-    val maxShiftFactor = if (isOverlay) 0.08f else 0.05f
+    val maxShiftFactor = if (isOverlay) 0.12f else 0.14f
     return PredictiveBackVisual(
         scale = 1f - (1f - minScale) * p,
         cornerRadius = (maxCorner * p).dp,
         translationXFactor = dir * maxShiftFactor * p,
         translationY = touchDeltaY.coerceIn(-48f, 48f) * p,
-        alpha = 1f - 0.10f * p,
+        alpha = 1f - 0.06f * p,
+        pivotX = if (swipeFromRight) 0.25f else 0.75f,
+        underlayScale = 0.94f + 0.06f * p,
+        scrimAlpha = 0.18f * (1f - p),
     )
 }
 
@@ -157,6 +167,23 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleWidgetIntent(intent: Intent?) {
+        val data = intent?.data
+        if (data != null && data.scheme == "zhizaizzu" && data.host == "dida") {
+            val code = data.getQueryParameter("code")
+            if (!code.isNullOrBlank()) {
+                val appGraph = (application as ZhizaiApplication).appGraph
+                lifecycleScope.launch {
+                    val res = appGraph.didaSyncRepo.completePendingOAuthCallback(code)
+                    val msg = res.fold(
+                        onSuccess = { "滴答清单已连接：$it" },
+                        onFailure = { "滴答清单授权失败：${it.localizedMessage ?: "请重试"}" },
+                    )
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+            intent.data = null
+            return
+        }
         val dest = intent?.getStringExtra(WidgetUpdater.EXTRA_DEST)?.takeIf { it.isNotBlank() } ?: return
         pendingWidgetDest = dest
         widgetDestNonce += 1L
@@ -345,6 +372,11 @@ fun MainAppScaffold(
         assistantOpen = true
     }
 
+    val openMorphInCreativeMode: (String) -> Unit = { prompt ->
+        appGraph.agentEngine.setCreativeMode(true)
+        openMorphWithPrompt(prompt)
+    }
+
     val openMorphPlain: () -> Unit = {
         appGraph.agentEngine.consumePendingReminder()
         initialChatPrompt = null
@@ -352,7 +384,7 @@ fun MainAppScaffold(
         assistantOpen = true
     }
 
-    val allPlugins = remember(appGraph) { appGraph.pluginRegistry.getAllPlugins() }
+    val allPlugins by appGraph.pluginRegistry.pluginsFlow.collectAsStateWithLifecycle()
     val enabledPluginCount = allPlugins.count { it.id !in uiPrefs.disabledPluginIds }
 
     val context = LocalContext.current
@@ -380,8 +412,17 @@ fun MainAppScaffold(
         label = "rightDockInset",
     )
 
-    val pageBackVisual = computePredictiveBackVisual(
-        progress = if (!assistantOpen) backProgress else 0f,
+    val effectiveBackProgress = if (uiPrefs.predictiveBackEnabled) backProgress else 0f
+    val subpageBackProgress = if (!assistantOpen && activeSubpage != null) effectiveBackProgress else 0f
+    val tabBackProgress = if (!assistantOpen && activeSubpage == null && selectedTab != DockTab.TODAY) effectiveBackProgress else 0f
+    val subpageBackVisual = computePredictiveBackVisual(
+        progress = subpageBackProgress,
+        swipeFromRight = backSwipeFromRight,
+        touchDeltaY = backTouchDeltaY,
+        isOverlay = false,
+    )
+    val tabBackVisual = computePredictiveBackVisual(
+        progress = tabBackProgress,
         swipeFromRight = backSwipeFromRight,
         touchDeltaY = backTouchDeltaY,
         isOverlay = false,
@@ -393,6 +434,32 @@ fun MainAppScaffold(
             .background(scheme.background)
             .onSizeChanged { containerSize = it },
     ) {
+        // 当在「雷达/我的」一级页侧滑返回时，底层实时透出「今日」首页，实现真·预见式返回预览
+        if (activeSubpage == null && selectedTab != DockTab.TODAY && tabBackProgress > 0.001f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = tabBackVisual.underlayScale
+                        scaleY = tabBackVisual.underlayScale
+                    },
+            ) {
+                HomeScreen(
+                    appGraph = appGraph,
+                    reserveTopOrbSpace = tabReserveTopOrbSpace,
+                    requestedSegment = requestedHomeSegment,
+                    segmentRequestNonce = homeSegmentNonce,
+                    onNavigateToChat = openMorphWithPrompt,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = tabBackVisual.scrimAlpha)),
+            )
+        }
+
+        // 主 Tab 页面层：始终挂载在底层，二级详情页侧滑返回时可真实透出底下的「我的」页
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -402,62 +469,99 @@ fun MainAppScaffold(
                         scaleX = dailySplashTransition.homeContentScale
                         scaleY = dailySplashTransition.homeContentScale
                         translationY = dailySplashTransition.homeContentOffsetDp.dp.toPx()
-                    } else if (!assistantOpen && backProgress > 0.001f) {
-                        scaleX = pageBackVisual.scale
-                        scaleY = pageBackVisual.scale
-                        translationX = containerSize.width * pageBackVisual.translationXFactor
-                        translationY = pageBackVisual.translationY
-                        alpha = pageBackVisual.alpha
+                    } else if (subpageBackProgress > 0.001f) {
+                        scaleX = subpageBackVisual.underlayScale
+                        scaleY = subpageBackVisual.underlayScale
+                    } else if (tabBackProgress > 0.001f) {
+                        scaleX = tabBackVisual.scale
+                        scaleY = tabBackVisual.scale
+                        translationX = containerSize.width * tabBackVisual.translationXFactor
+                        translationY = tabBackVisual.translationY
+                        alpha = tabBackVisual.alpha
+                        transformOrigin = TransformOrigin(tabBackVisual.pivotX, 0.5f)
+                        shadowElevation = 18.dp.toPx() * tabBackProgress
                     }
                 }
                 .clip(
-                    if (!assistantOpen && backProgress > 0.001f) {
-                        RoundedCornerShape(pageBackVisual.cornerRadius)
+                    if (tabBackProgress > 0.001f) {
+                        RoundedCornerShape(tabBackVisual.cornerRadius)
                     } else {
                         RoundedCornerShape(0.dp)
                     },
                 ),
         ) {
-            val currentSubpage = activeSubpage
-            if (currentSubpage != null) {
+            Crossfade(
+                targetState = selectedTab,
+                animationSpec = tween(durationMillis = 200),
+                label = "dockTabCrossfade",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = leftDockInset, end = rightDockInset),
+            ) { tab ->
+                when (tab) {
+                    DockTab.TODAY -> HomeScreen(
+                        appGraph = appGraph,
+                        reserveTopOrbSpace = tabReserveTopOrbSpace,
+                        requestedSegment = requestedHomeSegment,
+                        segmentRequestNonce = homeSegmentNonce,
+                        onNavigateToChat = openMorphWithPrompt,
+                    )
+                    DockTab.RADAR -> NewsRadarScreen(
+                        appGraph = appGraph,
+                        reserveTopOrbSpace = tabReserveTopOrbSpace,
+                        onOpenAiPrompt = openMorphWithPrompt,
+                    )
+                    DockTab.MINE -> SettingsScreen(
+                        appGraph = appGraph,
+                        reserveTopOrbSpace = tabReserveTopOrbSpace,
+                        onOpenSubpage = { activeSubpage = it },
+                        onOpenAiPrompt = openMorphWithPrompt,
+                    )
+                }
+            }
+        }
+
+        // 二级详情页层：叠于主 Tab 之上，侧滑返回时卡片跟随手指缩放位移并显露底层「我的」
+        val currentSubpage = activeSubpage
+        if (currentSubpage != null) {
+            if (subpageBackProgress > 0.001f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = subpageBackVisual.scrimAlpha)),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (subpageBackProgress > 0.001f) {
+                            scaleX = subpageBackVisual.scale
+                            scaleY = subpageBackVisual.scale
+                            translationX = containerSize.width * subpageBackVisual.translationXFactor
+                            translationY = subpageBackVisual.translationY
+                            alpha = subpageBackVisual.alpha
+                            transformOrigin = TransformOrigin(subpageBackVisual.pivotX, 0.5f)
+                            shadowElevation = 20.dp.toPx() * subpageBackProgress
+                        }
+                    }
+                    .clip(
+                        if (subpageBackProgress > 0.001f) {
+                            RoundedCornerShape(subpageBackVisual.cornerRadius)
+                        } else {
+                            RoundedCornerShape(0.dp)
+                        },
+                    ),
+            ) {
                 MineSubpageHost(
                     appGraph = appGraph,
                     subpage = currentSubpage,
                     reserveTopOrbSpace = reserveTopOrbSpace,
                     onBack = { activeSubpage = null },
                     onTryPlugin = openMorphWithPrompt,
+                    onLaunchCreativeMode = openMorphInCreativeMode,
                     onReplayOnboarding = replayOnboarding,
                 )
-            } else {
-                Crossfade(
-                    targetState = selectedTab,
-                    animationSpec = tween(durationMillis = 200),
-                    label = "dockTabCrossfade",
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = leftDockInset, end = rightDockInset),
-                ) { tab ->
-                    when (tab) {
-                        DockTab.TODAY -> HomeScreen(
-                            appGraph = appGraph,
-                            reserveTopOrbSpace = tabReserveTopOrbSpace,
-                            requestedSegment = requestedHomeSegment,
-                            segmentRequestNonce = homeSegmentNonce,
-                            onNavigateToChat = openMorphWithPrompt,
-                        )
-                        DockTab.RADAR -> NewsRadarScreen(
-                            appGraph = appGraph,
-                            reserveTopOrbSpace = tabReserveTopOrbSpace,
-                            onOpenAiPrompt = openMorphWithPrompt,
-                        )
-                        DockTab.MINE -> SettingsScreen(
-                            appGraph = appGraph,
-                            reserveTopOrbSpace = tabReserveTopOrbSpace,
-                            onOpenSubpage = { activeSubpage = it },
-                            onOpenAiPrompt = openMorphWithPrompt,
-                        )
-                    }
-                }
             }
         }
 
@@ -494,7 +598,7 @@ fun MainAppScaffold(
             containerSize = containerSize,
             enabledPluginCount = enabledPluginCount,
             totalPluginCount = allPlugins.size,
-            predictiveBackProgress = if (assistantOpen) backProgress else 0f,
+            predictiveBackProgress = if (assistantOpen) effectiveBackProgress else 0f,
             predictiveSwipeFromRight = backSwipeFromRight,
             predictiveTouchDeltaY = backTouchDeltaY,
             onOrbSlotCenterInWindow = { slot -> orbSlotCenterInWindow = slot },

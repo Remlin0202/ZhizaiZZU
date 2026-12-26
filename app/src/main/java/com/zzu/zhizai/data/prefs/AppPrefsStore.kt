@@ -19,6 +19,7 @@ data class UiPrefs(
     val disabledPluginIds: Set<String> = emptySet(),
     val onboardingCompleted: Boolean = false,
     val newsSortMode: NewsSortMode = NewsSortMode.MATCH_SCORE,
+    val predictiveBackEnabled: Boolean = true,
 )
 
 /**
@@ -84,6 +85,11 @@ class AppPrefsStore(context: Context) {
         _uiPrefsFlow.value = _uiPrefsFlow.value.copy(newsSortMode = mode)
     }
 
+    fun setPredictiveBackEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_UI_PREDICTIVE_BACK, enabled).apply()
+        _uiPrefsFlow.value = _uiPrefsFlow.value.copy(predictiveBackEnabled = enabled)
+    }
+
     private fun loadUiPrefs(): UiPrefs {
         val savedLayoutName = prefs.getString(KEY_UI_DOCK_LAYOUT, null)
         val legacyRight = prefs.getBoolean(KEY_UI_DOCK_RIGHT, false)
@@ -101,6 +107,7 @@ class AppPrefsStore(context: Context) {
             disabledPluginIds = prefs.getStringSet(KEY_UI_DISABLED_PLUGINS, emptySet()).orEmpty().toSet(),
             onboardingCompleted = prefs.getBoolean(KEY_UI_ONBOARDING_COMPLETED, false),
             newsSortMode = newsSortMode,
+            predictiveBackEnabled = prefs.getBoolean(KEY_UI_PREDICTIVE_BACK, true),
         )
     }
 
@@ -193,6 +200,31 @@ class AppPrefsStore(context: Context) {
         get() = prefs.getLong(KEY_ALARM_TRIGGER_AT, 0L)
         set(value) = prefs.edit().putLong(KEY_ALARM_TRIGGER_AT, value).apply()
 
+    var didaHost: String
+        get() = prefs.getString(KEY_DIDA_HOST, DEFAULT_DIDA_HOST)?.takeIf { it.isNotBlank() } ?: DEFAULT_DIDA_HOST
+        set(value) = prefs.edit().putString(KEY_DIDA_HOST, value.trim().ifEmpty { DEFAULT_DIDA_HOST }).apply()
+
+    var didaClientId: String
+        get() = prefs.getString(KEY_DIDA_CLIENT_ID, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_DIDA_CLIENT_ID, value.trim()).apply()
+
+    var didaRedirectUri: String
+        get() = prefs.getString(KEY_DIDA_REDIRECT_URI, DEFAULT_DIDA_REDIRECT_URI)?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_DIDA_REDIRECT_URI
+        set(value) = prefs.edit().putString(KEY_DIDA_REDIRECT_URI, value.trim().ifEmpty { DEFAULT_DIDA_REDIRECT_URI }).apply()
+
+    var didaTargetProjectId: String
+        get() = prefs.getString(KEY_DIDA_PROJECT_ID, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_DIDA_PROJECT_ID, value.trim()).apply()
+
+    var didaTargetProjectName: String
+        get() = prefs.getString(KEY_DIDA_PROJECT_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_DIDA_PROJECT_NAME, value.trim()).apply()
+
+    var lastDidaSyncAt: Long
+        get() = prefs.getLong(KEY_LAST_DIDA_SYNC, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_DIDA_SYNC, value).apply()
+
     fun saveSemesterMeta(meta: SemesterMeta) {
         prefs.edit()
             .putInt(KEY_SEMESTER_ID, meta.id)
@@ -263,6 +295,8 @@ class AppPrefsStore(context: Context) {
 
         const val DEFAULT_LLM_BASE_URL = "https://api.deepseek.com/v1"
         const val DEFAULT_LLM_MODEL = "deepseek-chat"
+        const val DEFAULT_DIDA_HOST = "dida365.com"
+        const val DEFAULT_DIDA_REDIRECT_URI = "zhizaizzu://dida/callback"
 
         private const val KEY_LLM_BASE_URL = "llm_base_url"
         private const val KEY_LLM_MODEL = "llm_model"
@@ -308,5 +342,12 @@ class AppPrefsStore(context: Context) {
         private const val KEY_UI_DISABLED_PLUGINS = "ui_disabled_plugins"
         private const val KEY_UI_ONBOARDING_COMPLETED = "ui_onboarding_completed"
         private const val KEY_UI_NEWS_SORT = "ui_news_sort"
+        private const val KEY_UI_PREDICTIVE_BACK = "ui_predictive_back"
+        private const val KEY_DIDA_HOST = "dida_host"
+        private const val KEY_DIDA_CLIENT_ID = "dida_client_id"
+        private const val KEY_DIDA_REDIRECT_URI = "dida_redirect_uri"
+        private const val KEY_DIDA_PROJECT_ID = "dida_project_id"
+        private const val KEY_DIDA_PROJECT_NAME = "dida_project_name"
+        private const val KEY_LAST_DIDA_SYNC = "last_dida_sync"
     }
 }

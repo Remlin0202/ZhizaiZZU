@@ -367,7 +367,7 @@ fun NewsRadarScreen(
             onContentChange = { draftContent = it },
             onConfirm = {
                 scope.launch {
-                    appGraph.todoDao.insertTodo(
+                    appGraph.didaSyncRepo.addTodo(
                         TodoItem(
                             title = draftTitle.trim(),
                             content = draftContent.trim(),
@@ -376,7 +376,6 @@ fun NewsRadarScreen(
                             source = TodoSource.NEWS_RADAR,
                         ),
                     )
-                    appGraph.notifyWidgetsUpdated()
                     showTodoDialog = false
                     Toast.makeText(context, "已加入待办清单", Toast.LENGTH_SHORT).show()
                 }

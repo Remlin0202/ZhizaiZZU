@@ -69,6 +69,16 @@ class TokenStore(context: Context) {
         get() = prefs.getString(KEY_LLM_API_KEY, null).orEmpty()
         set(value) = prefs.edit().putString(KEY_LLM_API_KEY, value.trim()).apply()
 
+    /** 滴答清单 / TickTick Access Token（或个人 API 口令），硬件加密存储 */
+    var didaAccessToken: String
+        get() = prefs.getString(KEY_DIDA_ACCESS_TOKEN, null).orEmpty()
+        set(value) = prefs.edit().putString(KEY_DIDA_ACCESS_TOKEN, value.trim()).apply()
+
+    /** 滴答清单 OAuth2 Client Secret（仅 OAuth 授权登录模式使用） */
+    var didaClientSecret: String
+        get() = prefs.getString(KEY_DIDA_CLIENT_SECRET, null).orEmpty()
+        set(value) = prefs.edit().putString(KEY_DIDA_CLIENT_SECRET, value.trim()).apply()
+
     /** 仅退出校园统一认证登录，保留大模型配置与设备 ID */
     fun clearCampusTokens() {
         prefs.edit()
@@ -97,5 +107,7 @@ class TokenStore(context: Context) {
         private const val KEY_LOGGED_IN_ACCOUNT = "logged_in_account"
         private const val KEY_DEVICE_ID = "device_uuid"
         private const val KEY_LLM_API_KEY = "llm_api_key"
+        private const val KEY_DIDA_ACCESS_TOKEN = "dida_access_token"
+        private const val KEY_DIDA_CLIENT_SECRET = "dida_client_secret"
     }
 }

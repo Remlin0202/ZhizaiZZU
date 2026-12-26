@@ -19,6 +19,12 @@ interface TodoDao {
     @Query("SELECT * FROM todos WHERE isCompleted = 0 ORDER BY createdAt DESC")
     suspend fun getActiveTodos(): List<TodoItem>
 
+    @Query("SELECT * FROM todos WHERE externalId = :externalId LIMIT 1")
+    suspend fun findByExternalId(externalId: String): TodoItem?
+
+    @Query("SELECT * FROM todos WHERE isCompleted = 0 AND externalId IS NULL")
+    suspend fun getUnsyncedActiveTodos(): List<TodoItem>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTodo(todo: TodoItem): Long
 

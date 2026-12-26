@@ -87,17 +87,19 @@ fun SettingsScreen(
     val electricity by appGraph.electricityRepo.electricityFlow.collectAsStateWithLifecycle()
     val uiPrefs by appGraph.prefsStore.uiPrefsFlow.collectAsStateWithLifecycle()
     val llmConfigured by appGraph.llmClient.isConfiguredFlow.collectAsStateWithLifecycle()
+    val didaStatus by appGraph.didaSyncRepo.statusFlow.collectAsStateWithLifecycle()
 
     var showAcMeter by remember { mutableStateOf(false) }
     var showLoginDialog by remember { mutableStateOf(false) }
     var showRoomPicker by remember { mutableStateOf(false) }
+    var showDidaDialog by remember { mutableStateOf(false) }
     var isSyncing by remember { mutableStateOf(false) }
 
     LaunchedEffect(authStatus.loggedIn, authStatus.lastLoginAt) {
         appGraph.electricityRepo.getDormElectricity()
     }
 
-    val allPlugins = remember(appGraph) { appGraph.pluginRegistry.getAllPlugins() }
+    val allPlugins by appGraph.pluginRegistry.pluginsFlow.collectAsStateWithLifecycle()
     val enabledPluginCount = allPlugins.count { it.id !in uiPrefs.disabledPluginIds }
 
     val reserveEndDp by animateDpAsState(
@@ -423,6 +425,21 @@ fun SettingsScreen(
                         color = scheme.outlineVariant.copy(alpha = 0.6f),
                     )
                     MineMenuRow(
+                        icon = Icons.Rounded.Sync,
+                        title = "滴答清单待办同步",
+                        subtitle = "端侧直连官方 Open API v1，支持双向同步与完成联动",
+                        trailingBadge = if (didaStatus.connected) {
+                            didaStatus.targetProjectName.ifBlank { "已连接" }
+                        } else {
+                            "未绑定"
+                        },
+                        onClick = { showDidaDialog = true },
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        color = scheme.outlineVariant.copy(alpha = 0.6f),
+                    )
+                    MineMenuRow(
                         icon = Icons.Rounded.Palette,
                         title = MineSubpage.APPEARANCE.title,
                         subtitle = MineSubpage.APPEARANCE.subtitle,
@@ -495,6 +512,13 @@ fun SettingsScreen(
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 scope.launch { appGraph.electricityRepo.getDormElectricity() }
             },
+        )
+    }
+
+    if (showDidaDialog) {
+        DidaLoginDialog(
+            appGraph = appGraph,
+            onDismiss = { showDidaDialog = false },
         )
     }
 }
