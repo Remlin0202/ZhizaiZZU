@@ -3,13 +3,14 @@ package com.zzu.zhizai
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.util.Log
 import com.zzu.zhizai.widget.WidgetUpdater
 import android.widget.Toast
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
@@ -27,13 +28,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,8 +73,6 @@ import com.zzu.zhizai.ui.screens.MineSubpageHost
 import com.zzu.zhizai.ui.screens.NewsRadarScreen
 import com.zzu.zhizai.ui.screens.SettingsScreen
 import com.zzu.zhizai.ui.theme.ZhizaiTheme
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 internal data class PredictiveBackVisual(
@@ -81,29 +83,38 @@ internal data class PredictiveBackVisual(
     val alpha: Float,
     val pivotX: Float = 0.5f,
     val underlayScale: Float = 1f,
+    val underlayTranslationXFactor: Float = 0f,
     val scrimAlpha: Float = 0f,
 )
 
-/** 将 Android 14+/15 边缘返回进度映射为跟手缩放/圆角/位移及底层透出参数 */
+/** 清洗部分 OEM ROM 在预测性返回中可能下发的 NaN / 无限 / 越界进度值 */
+internal fun sanitizePredictiveBackProgress(raw: Float, fallback: Float = 0f): Float {
+    if (raw.isFinite() && raw >= 0f) return raw.coerceAtMost(1f)
+    return if (fallback.isFinite()) fallback.coerceIn(0f, 1f) else 0f
+}
+
+/** 将 Android 14+/15/16 边缘返回进度映射为跟手缩放/圆角/位移及底层透出参数 */
 internal fun computePredictiveBackVisual(
     progress: Float,
     swipeFromRight: Boolean,
     touchDeltaY: Float = 0f,
     isOverlay: Boolean = true,
 ): PredictiveBackVisual {
-    val p = progress.coerceIn(0f, 1f)
+    val p = sanitizePredictiveBackProgress(progress, 0f)
+    val safeDeltaY = if (touchDeltaY.isFinite()) touchDeltaY else 0f
     val minScale = if (isOverlay) 0.84f else 0.86f
     val maxCorner = 28f
     val dir = if (swipeFromRight) -1f else 1f
-    val maxShiftFactor = if (isOverlay) 0.12f else 0.14f
+    val maxShiftFactor = if (isOverlay) 0.20f else 0.34f
     return PredictiveBackVisual(
         scale = 1f - (1f - minScale) * p,
         cornerRadius = (maxCorner * p).dp,
         translationXFactor = dir * maxShiftFactor * p,
-        translationY = touchDeltaY.coerceIn(-48f, 48f) * p,
+        translationY = safeDeltaY.coerceIn(-48f, 48f) * p,
         alpha = 1f - 0.06f * p,
         pivotX = if (swipeFromRight) 0.25f else 0.75f,
         underlayScale = 0.94f + 0.06f * p,
+        underlayTranslationXFactor = -dir * 0.08f * (1f - p),
         scrimAlpha = 0.18f * (1f - p),
     )
 }
@@ -133,8 +144,6 @@ class MainActivity : ComponentActivity() {
     private var widgetDestNonce by mutableLongStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        handleWidgetIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
                 AndroidColor.TRANSPARENT,
@@ -145,6 +154,8 @@ class MainActivity : ComponentActivity() {
                 AndroidColor.TRANSPARENT,
             ),
         )
+        super.onCreate(savedInstanceState)
+        handleWidgetIntent(intent)
 
         val appGraph = (application as ZhizaiApplication).appGraph
 
@@ -276,8 +287,6 @@ fun MainAppScaffold(
         )
     }
     val dailyIntroActive = showIntroSplash && !splashIsFullIntro
-    val blockingIntroActive = (showIntroSplash && splashIsFullIntro) || showOnboardingTutorial ||
-        (dailyIntroActive && dailySplashTransition.backdropAlpha > 0.45f)
 
     var dockWidthPx by remember { mutableIntStateOf(0) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -310,77 +319,105 @@ fun MainAppScaffold(
         showIntroSplash = true
     }
 
-    // 第 0 层系统返回：片头跳过 / 引导步进回退
-    BackHandler(enabled = showIntroSplash) {
-        showIntroSplash = false
-        if (splashIsFullIntro) {
-            showOnboardingTutorial = true
-        }
-    }
-    BackHandler(enabled = !showIntroSplash && showOnboardingTutorial) {
-        if (onboardingStep > 0) {
-            onboardingStep -= 1
-        } else {
-            finishOnboarding(false)
+    // 统一单桥接 OnBackPressedCallback（对齐 Han1meViewer / Android 16 规范）：
+    // 根页「今日」与每日 480ms 非阻塞片头期间保持 isEnabled = false，确保系统 Back-to-Home 原生动画不被拦截；
+    // 仅在浮窗/二级页/非今日 Tab/全量片头与引导页启用，并清洗 OEM 可能下发的 NaN progress。
+    val canInterceptBack = (showIntroSplash && splashIsFullIntro) ||
+        showOnboardingTutorial ||
+        assistantOpen ||
+        activeSubpage != null ||
+        selectedTab != DockTab.TODAY
+
+    val latestShowIntroSplash by rememberUpdatedState(showIntroSplash)
+    val latestSplashIsFullIntro by rememberUpdatedState(splashIsFullIntro)
+    val latestShowOnboarding by rememberUpdatedState(showOnboardingTutorial)
+    val latestOnboardingStep by rememberUpdatedState(onboardingStep)
+    val latestAssistantOpen by rememberUpdatedState(assistantOpen)
+    val latestActiveSubpage by rememberUpdatedState(activeSubpage)
+    val latestSelectedTab by rememberUpdatedState(selectedTab)
+    val latestPredictiveEnabled by rememberUpdatedState(uiPrefs.predictiveBackEnabled)
+    val latestFinishOnboarding by rememberUpdatedState(finishOnboarding)
+
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    val backCallback = remember {
+        object : OnBackPressedCallback(false) {
+            private var lastGoodProgress = 0f
+            private var anchorY: Float? = null
+
+            private fun isPreviewableLayer(): Boolean =
+                !(latestShowIntroSplash && latestSplashIsFullIntro) &&
+                    !latestShowOnboarding &&
+                    (latestAssistantOpen || latestActiveSubpage != null || latestSelectedTab != DockTab.TODAY)
+
+            private fun resetGesture() {
+                lastGoodProgress = 0f
+                anchorY = null
+                backProgress = 0f
+                backTouchDeltaY = 0f
+            }
+
+            override fun handleOnBackStarted(backEvent: BackEventCompat) {
+                anchorY = backEvent.touchY.takeIf { it.isFinite() }
+                lastGoodProgress = 0f
+                Log.d("PredictiveBack", "onBackStarted progress=${backEvent.progress} edge=${backEvent.swipeEdge}")
+                if (latestPredictiveEnabled && isPreviewableLayer()) {
+                    val p = sanitizePredictiveBackProgress(backEvent.progress, 0f)
+                    lastGoodProgress = p
+                    backSwipeFromRight = backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT
+                    backProgress = p
+                    backTouchDeltaY = 0f
+                }
+            }
+
+            override fun handleOnBackProgressed(backEvent: BackEventCompat) {
+                if (!latestPredictiveEnabled || !isPreviewableLayer()) return
+                val p = sanitizePredictiveBackProgress(backEvent.progress, lastGoodProgress)
+                lastGoodProgress = p
+                backProgress = p
+                backSwipeFromRight = backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT
+                val safeTouchY = backEvent.touchY.takeIf { it.isFinite() }
+                if (safeTouchY != null) {
+                    val startY = anchorY ?: safeTouchY.also { anchorY = it }
+                    val factor = if (latestAssistantOpen) 0.25f else 0.2f
+                    backTouchDeltaY = (safeTouchY - startY) * factor
+                }
+            }
+
+            override fun handleOnBackCancelled() {
+                Log.d("PredictiveBack", "onBackCancelled")
+                resetGesture()
+            }
+
+            override fun handleOnBackPressed() {
+                resetGesture()
+                when {
+                    latestShowIntroSplash && latestSplashIsFullIntro -> {
+                        showIntroSplash = false
+                        showOnboardingTutorial = true
+                    }
+                    latestShowOnboarding -> {
+                        if (latestOnboardingStep > 0) {
+                            onboardingStep -= 1
+                        } else {
+                            latestFinishOnboarding(false)
+                        }
+                    }
+                    latestAssistantOpen -> assistantOpen = false
+                    latestActiveSubpage != null -> activeSubpage = null
+                    latestSelectedTab != DockTab.TODAY -> selectedTab = DockTab.TODAY
+                }
+            }
         }
     }
 
-    // 第 1 层预见式返回：收起 3/4「智友」悬浮形态窗
-    PredictiveBackHandler(enabled = !blockingIntroActive && assistantOpen) { backEvents: Flow<BackEventCompat> ->
-        var anchorY: Float? = null
-        try {
-            backEvents.collect { event ->
-                if (anchorY == null) anchorY = event.touchY
-                backProgress = event.progress
-                backSwipeFromRight = event.swipeEdge == BackEventCompat.EDGE_RIGHT
-                backTouchDeltaY = ((event.touchY - (anchorY ?: event.touchY)) * 0.25f)
-            }
-            backProgress = 0f
-            backTouchDeltaY = 0f
-            assistantOpen = false
-        } catch (_: CancellationException) {
-            backProgress = 0f
-            backTouchDeltaY = 0f
-        }
+    SideEffect {
+        backCallback.isEnabled = canInterceptBack
     }
 
-    // 第 2 层预见式返回：二级详情页回到「我的」
-    PredictiveBackHandler(enabled = !blockingIntroActive && !assistantOpen && activeSubpage != null) { backEvents: Flow<BackEventCompat> ->
-        var anchorY: Float? = null
-        try {
-            backEvents.collect { event ->
-                if (anchorY == null) anchorY = event.touchY
-                backProgress = event.progress
-                backSwipeFromRight = event.swipeEdge == BackEventCompat.EDGE_RIGHT
-                backTouchDeltaY = ((event.touchY - (anchorY ?: event.touchY)) * 0.2f)
-            }
-            backProgress = 0f
-            backTouchDeltaY = 0f
-            activeSubpage = null
-        } catch (_: CancellationException) {
-            backProgress = 0f
-            backTouchDeltaY = 0f
-        }
-    }
-
-    // 第 3 层预见式返回：非「今日」核心 Tab 滑回「今日」
-    PredictiveBackHandler(
-        enabled = !blockingIntroActive && !assistantOpen && activeSubpage == null && selectedTab != DockTab.TODAY,
-    ) { backEvents: Flow<BackEventCompat> ->
-        var anchorY: Float? = null
-        try {
-            backEvents.collect { event ->
-                if (anchorY == null) anchorY = event.touchY
-                backProgress = event.progress
-                backSwipeFromRight = event.swipeEdge == BackEventCompat.EDGE_RIGHT
-                backTouchDeltaY = ((event.touchY - (anchorY ?: event.touchY)) * 0.2f)
-            }
-            backProgress = 0f
-            backTouchDeltaY = 0f
-            selectedTab = DockTab.TODAY
-        } catch (_: CancellationException) {
-            backProgress = 0f
-            backTouchDeltaY = 0f
+    DisposableEffect(backDispatcher, backCallback) {
+        backDispatcher?.addCallback(backCallback)
+        onDispose {
+            backCallback.remove()
         }
     }
 
@@ -467,6 +504,7 @@ fun MainAppScaffold(
                     .graphicsLayer {
                         scaleX = tabBackVisual.underlayScale
                         scaleY = tabBackVisual.underlayScale
+                        translationX = containerSize.width * tabBackVisual.underlayTranslationXFactor
                     },
             ) {
                 HomeScreen(
@@ -497,6 +535,7 @@ fun MainAppScaffold(
                     } else if (subpageBackProgress > 0.001f) {
                         scaleX = subpageBackVisual.underlayScale
                         scaleY = subpageBackVisual.underlayScale
+                        translationX = containerSize.width * subpageBackVisual.underlayTranslationXFactor
                     } else if (tabBackProgress > 0.001f) {
                         scaleX = tabBackVisual.scale
                         scaleY = tabBackVisual.scale

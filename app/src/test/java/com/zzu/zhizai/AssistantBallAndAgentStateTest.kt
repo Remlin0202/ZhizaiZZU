@@ -115,6 +115,33 @@ class AssistantBallAndAgentStateTest {
     }
 
     @Test
+    fun `sanitizePredictiveBackProgress guards NaN and out-of-range OEM values`() {
+        assertEquals(0.42f, sanitizePredictiveBackProgress(Float.NaN, fallback = 0.42f), 0.001f)
+        assertEquals(0.42f, sanitizePredictiveBackProgress(Float.POSITIVE_INFINITY, fallback = 0.42f), 0.001f)
+        assertEquals(0.42f, sanitizePredictiveBackProgress(Float.NEGATIVE_INFINITY, fallback = 0.42f), 0.001f)
+        assertEquals(0.42f, sanitizePredictiveBackProgress(-0.5f, fallback = 0.42f), 0.001f)
+        assertEquals(1f, sanitizePredictiveBackProgress(1.8f, fallback = 0.42f), 0.001f)
+        assertEquals(0f, sanitizePredictiveBackProgress(Float.NaN, fallback = Float.NaN), 0.001f)
+
+        val nanVisual = computePredictiveBackVisual(
+            progress = Float.NaN,
+            swipeFromRight = false,
+            touchDeltaY = Float.NaN,
+            isOverlay = false,
+        )
+        assertTrue(nanVisual.scale.isFinite())
+        assertTrue(nanVisual.translationXFactor.isFinite())
+        assertTrue(nanVisual.translationY.isFinite())
+        assertTrue(nanVisual.alpha.isFinite())
+        assertTrue(nanVisual.underlayScale.isFinite())
+        assertTrue(nanVisual.underlayTranslationXFactor.isFinite())
+        assertTrue(nanVisual.scrimAlpha.isFinite())
+        assertEquals(1f, nanVisual.scale, 0.001f)
+        assertEquals(0f, nanVisual.translationXFactor, 0.001f)
+        assertEquals(0f, nanVisual.translationY, 0.001f)
+    }
+
+    @Test
     fun `agent engine updates historyFlow and resets isThinking even without api key`() = runBlocking {
         val engine = AgentEngine(
             llmClient = LlmClient(baseUrl = "https://api.deepseek.com", apiKey = "", model = "deepseek-chat"),

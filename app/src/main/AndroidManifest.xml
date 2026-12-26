@@ -21,7 +21,6 @@
         <!-- 主界面入口 -->
         <activity
             android:name=".MainActivity"
-            android:enableOnBackInvokedCallback="true"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -41,7 +40,6 @@
         <!-- 微信/QQ群通知截图系统级分享直通入口 (Vision-to-Todo) -->
         <activity
             android:name=".service.ShareImportActivity"
-            android:enableOnBackInvokedCallback="true"
             android:exported="true"
             android:label="导入待办到《智在郑大》"
             android:theme="@style/Theme.Zhizai">

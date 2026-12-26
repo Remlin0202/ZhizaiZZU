@@ -12,15 +12,15 @@ plugins {
 
 android {
     namespace = "com.zzu.zhizai"
-    // rive-android 的传递依赖会拉高 Compose 版本，要求 compileSdk >= 35
-    compileSdk = 35
+    // 适配 Android 16 预测性返回与 androidx.activity 1.11.0
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.zzu.zhizai"
         minSdk = 31
-        targetSdk = 35
-        versionCode = 13
-        versionName = "1.1.0-beta10"
+        targetSdk = 36
+        versionCode = 14
+        versionName = "1.1.0-beta11"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

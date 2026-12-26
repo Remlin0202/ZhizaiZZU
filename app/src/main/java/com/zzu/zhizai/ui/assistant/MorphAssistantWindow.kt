@@ -201,10 +201,12 @@ fun MorphAssistantWindow(
     var surfaceInnerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var slotLocalOffsetInSurface by remember { mutableStateOf(Offset.Zero) }
 
-    val backP = predictiveBackProgress.coerceIn(0f, 1f)
+    val backP = if (predictiveBackProgress.isFinite()) predictiveBackProgress.coerceIn(0f, 1f) else 0f
+    val safeDeltaY = if (predictiveTouchDeltaY.isFinite()) predictiveTouchDeltaY else 0f
     val predictiveScale = 1f - 0.12f * backP
-    val predictiveShiftX = (if (predictiveSwipeFromRight) -1f else 1f) * 28f * backP
-    val predictiveShiftY = predictiveTouchDeltaY * backP
+    val maxOverlayShiftPx = if (containerSize.width > 0) containerSize.width * 0.16f else 120f
+    val predictiveShiftX = (if (predictiveSwipeFromRight) -1f else 1f) * maxOverlayShiftPx * backP
+    val predictiveShiftY = safeDeltaY * backP
     val predictiveAlpha = 1f - 0.14f * backP
 
     val p = morphFraction.value.coerceIn(0f, 1f)
